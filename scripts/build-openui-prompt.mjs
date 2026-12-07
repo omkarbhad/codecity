@@ -19,6 +19,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, "..")
 const specOut = resolve(root, "src/lib/openui.spec.json")
 const promptOut = resolve(root, "src-tauri/src/openui_system_prompt.txt")
+const directPromptOut = resolve(root, "src-tauri/src/openui_direct_system_prompt.txt")
 
 console.log("[openui:spec] Generating src/lib/openui.spec.json...")
 execFileSync(
@@ -59,7 +60,13 @@ const systemPrompt = generateSystemPrompt({
   promptOptions,
 })
 
+const directSystemPrompt = generateSystemPrompt({
+  library: librarySpec,
+  promptOptions,
+})
+
 writeFileSync(promptOut, systemPrompt, "utf8")
+writeFileSync(directPromptOut, directSystemPrompt, "utf8")
 console.log(
-  `[openui:spec] Wrote ${promptOut} (${systemPrompt.length.toLocaleString()} bytes)`
+  `[openui:spec] Wrote ${promptOut} (${systemPrompt.length.toLocaleString()} bytes) and ${directPromptOut} (${directSystemPrompt.length.toLocaleString()} bytes)`
 )

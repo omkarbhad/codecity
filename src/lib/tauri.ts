@@ -401,6 +401,11 @@ export interface OpenUiModelOption {
 
 export interface OpenUiStatus {
   configured: boolean
+  provider: "direct" | "gateway"
+  baseUrl: string
+  model: string
+  hasGatewayKey: boolean
+  hasDirectKey: boolean
   keySource: "keychain" | "env" | "none"
   defaultModel: string
   models: OpenUiModelOption[]
@@ -418,6 +423,11 @@ export async function getOpenUiStatus(): Promise<OpenUiStatus> {
   return rpc<OpenUiStatus>("openui.status").catch(
     emptyWhenBackendUnavailable<OpenUiStatus>({
       configured: false,
+      provider: "direct",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      model: "qwen2.5-coder",
+      hasGatewayKey: false,
+      hasDirectKey: false,
       keySource: "none",
       defaultModel: "openai/gpt-5",
       models: [
@@ -426,6 +436,22 @@ export async function getOpenUiStatus(): Promise<OpenUiStatus> {
       ],
     })
   )
+}
+
+export async function setOpenUiConfig(params: {
+  provider: "direct" | "gateway"
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+}): Promise<{ ok: boolean }> {
+  return rpc<{ ok: boolean }>("openui.setConfig", params)
+}
+
+export async function discoverOpenUiModels(
+  baseUrl: string,
+  apiKey?: string
+): Promise<{ models: string[] }> {
+  return rpc<{ models: string[] }>("openui.discoverModels", { baseUrl, apiKey })
 }
 
 export async function setOpenUiApiKey(apiKey: string): Promise<{ configured: boolean; keySource: string }> {

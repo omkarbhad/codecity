@@ -105,6 +105,10 @@ fn thesys_keychain_entry() -> Option<keyring::Entry> {
     keyring::Entry::new("com.codecity.desktop", "thesys_api_key").ok()
 }
 
+fn direct_keychain_entry() -> Option<keyring::Entry> {
+    keyring::Entry::new("com.codecity.desktop", "openui_direct_api_key").ok()
+}
+
 /// Connection settings that SQLite does not persist in the file.
 /// `foreign_keys` makes the schema's `ON DELETE CASCADE` clauses take effect.
 fn configure(conn: &Connection) -> SqlResult<()> {
@@ -675,6 +679,56 @@ impl Database {
             match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(e) => return Err(format!("Could not remove the OpenUI Gateway key: {e}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Direct provider API key (Gemini / DashScope Qwen / custom OpenAI-compatible).
+    /// Optional for local servers (llama-server, Ollama, LM Studio). Never returned to WebView.
+    pub fn direct_api_key(&self, base_url: &str) -> Option<String> {
+        if let Some(key) = direct_keychain_entry()
+            .and_then(|entry| entry.get_password().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(key);
+        }
+        let lower = base_url.to_lowercase();
+        let env_candidates: &[&str] = if lower.contains("generativelanguage.googleapis.com") {
+            &["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+        } else if lower.contains("dashscope") {
+            &["DASHSCOPE_API_KEY", "QWEN_API_KEY"]
+        } else {
+            &["QWEN_API_KEY", "DASHSCOPE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+        };
+        for var in env_candidates {
+            if let Ok(val) = std::env::var(var) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn set_direct_api_key(&self, key: &str) -> Result<(), String> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return self.clear_direct_api_key();
+        }
+        direct_keychain_entry()
+            .ok_or_else(|| "Keychain is unavailable".to_string())?
+            .set_password(trimmed)
+            .map_err(|e| format!("Could not save API key to the keychain: {e}"))
+    }
+
+    pub fn clear_direct_api_key(&self) -> Result<(), String> {
+        if let Some(entry) = direct_keychain_entry() {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(format!("Could not remove the API key: {e}")),
             }
         }
         Ok(())

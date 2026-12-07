@@ -210,6 +210,26 @@ struct OpenUiKeyParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct OpenUiConfigParams {
+    provider: String,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiDiscoverParams {
+    base_url: String,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OpenUiCreateThreadParams {
     project_id: String,
     #[serde(default)]
@@ -619,15 +639,104 @@ async fn dispatch_rpc(
             Ok(Value::Null)
         }
 
-        // OpenUI Assistant (Gateway proxy + SQLite threads)
-        "openui.status" => Ok(json!({
-            "configured": state.db.thesys_api_key().is_some(),
-            "keySource": state.db.thesys_key_source(),
-            "defaultModel": openui::DEFAULT_MODEL,
-            "models": openui::ALLOWED_MODELS,
-        })),
+        // OpenUI Assistant (Direct Qwen / Gemini / OpenUI Gateway + SQLite threads)
+        "openui.status" => {
+            let provider = state
+                .db
+                .get_setting(openui::SETTING_PROVIDER)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "direct".to_string());
+            let base_url = state
+                .db
+                .get_setting(openui::SETTING_BASE_URL)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| openui::DEFAULT_DIRECT_BASE_URL.to_string());
+            let direct_model = state
+                .db
+                .get_setting(openui::SETTING_MODEL)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| openui::DEFAULT_DIRECT_MODEL.to_string());
+            let has_gateway_key = state.db.thesys_api_key().is_some();
+            let has_direct_key = state.db.direct_api_key(&base_url).is_some();
+            let direct_saved = state
+                .db
+                .get_setting(openui::SETTING_BASE_URL)
+                .ok()
+                .flatten()
+                .is_some();
+            let configured = if provider == "gateway" {
+                has_gateway_key
+            } else {
+                direct_saved && (openui::is_localhost_url(&base_url) || has_direct_key)
+            };
+            Ok(json!({
+                "configured": configured,
+                "provider": provider,
+                "baseUrl": base_url,
+                "model": if provider == "gateway" { openui::DEFAULT_MODEL.to_string() } else { direct_model },
+                "hasGatewayKey": has_gateway_key,
+                "hasDirectKey": has_direct_key,
+                "keySource": state.db.thesys_key_source(),
+                "defaultModel": openui::DEFAULT_MODEL,
+                "models": openui::ALLOWED_MODELS,
+            }))
+        }
+        "openui.setConfig" => {
+            let params: OpenUiConfigParams = parse_params(params)?;
+            let provider = if params.provider == "gateway" {
+                "gateway"
+            } else {
+                "direct"
+            };
+            state
+                .db
+                .set_setting(openui::SETTING_PROVIDER, provider)
+                .map_err(internal_error)?;
+            if let Some(url) = params.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                state
+                    .db
+                    .set_setting(openui::SETTING_BASE_URL, url)
+                    .map_err(internal_error)?;
+            }
+            if let Some(model) = params.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                state
+                    .db
+                    .set_setting(openui::SETTING_MODEL, model)
+                    .map_err(internal_error)?;
+            }
+            if let Some(key) = params.api_key.as_deref() {
+                if provider == "gateway" {
+                    if !key.trim().is_empty() {
+                        state.db.set_thesys_api_key(key).map_err(internal_error)?;
+                    }
+                } else if !key.trim().is_empty() {
+                    state.db.set_direct_api_key(key).map_err(internal_error)?;
+                }
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "openui.discoverModels" => {
+            let params: OpenUiDiscoverParams = parse_params(params)?;
+            let key = params
+                .api_key
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| state.db.direct_api_key(&params.base_url));
+            let models = openui::discover_models(&params.base_url, key.as_deref())
+                .await
+                .map_err(internal_error)?;
+            Ok(json!({ "models": models }))
+        }
         "openui.setKey" => {
             let params: OpenUiKeyParams = parse_params(params)?;
+            state
+                .db
+                .set_setting(openui::SETTING_PROVIDER, "gateway")
+                .map_err(internal_error)?;
             state
                 .db
                 .set_thesys_api_key(&params.api_key)
@@ -636,8 +745,9 @@ async fn dispatch_rpc(
         }
         "openui.clearKey" => {
             state.db.clear_thesys_api_key().map_err(internal_error)?;
+            state.db.clear_direct_api_key().map_err(internal_error)?;
             Ok(json!({
-                "configured": state.db.thesys_api_key().is_some(),
+                "configured": false,
                 "keySource": state.db.thesys_key_source(),
             }))
         }

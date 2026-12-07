@@ -9,8 +9,6 @@ import {
   type ChatStorage,
   type Thread,
 } from "@openuidev/react-ui"
-import { useResolvedTheme } from "@/lib/settings"
-import { codecityDark, codecityLight } from "@/lib/openui-theme"
 import { BuiltinActionType, type ActionEvent } from "@openuidev/react-lang"
 import { listen } from "@tauri-apps/api/event"
 import { open as openExternal } from "@tauri-apps/plugin-shell"
@@ -19,21 +17,25 @@ import {
   CollapseIcon,
   ExpandIcon,
   KeyIcon,
+  RefreshCwIcon,
   SparkleIcon,
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { library } from "@/lib/openui"
+import { codecityDark, codecityLight } from "@/lib/openui-theme"
+import { useResolvedTheme } from "@/lib/settings"
 import {
   cancelOpenUiChat,
   clearOpenUiApiKey,
   createOpenUiThread,
   deleteOpenUiThread,
+  discoverOpenUiModels,
   getOpenUiMessages,
   getOpenUiStatus,
   isTauri,
   listOpenUiThreads,
-  setOpenUiApiKey,
+  setOpenUiConfig,
   startOpenUiChat,
   updateOpenUiThread,
   type OpenUiStatus,
@@ -48,6 +50,58 @@ interface OpenUiChunkEvent {
   errorType?: string
   message?: string
 }
+
+interface ProviderPreset {
+  id: string
+  label: string
+  provider: "direct" | "gateway"
+  baseUrl?: string
+  model?: string
+  keyPlaceholder?: string
+  needsKey: boolean
+  hint: string
+}
+
+const PRESETS: ProviderPreset[] = [
+  {
+    id: "qwen-local",
+    label: "Qwen Local",
+    provider: "direct",
+    baseUrl: "http://127.0.0.1:8080/v1",
+    model: "qwen2.5-coder",
+    keyPlaceholder: "Optional (not needed for local)",
+    needsKey: false,
+    hint: "Works with llama-server (:8080), LM Studio (:1234), or Ollama (:11434). No API key needed.",
+  },
+  {
+    id: "gemini",
+    label: "Gemini",
+    provider: "direct",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-2.5-flash",
+    keyPlaceholder: "Paste GEMINI_API_KEY…",
+    needsKey: true,
+    hint: "Direct Google Gemini OpenAI-compatible API (gemini-2.5-flash, gemini-2.5-pro). Stored in OS keychain.",
+  },
+  {
+    id: "qwen-cloud",
+    label: "Qwen Cloud",
+    provider: "direct",
+    baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    model: "qwen3-coder-plus",
+    keyPlaceholder: "Paste DASHSCOPE_API_KEY…",
+    needsKey: true,
+    hint: "Alibaba Cloud DashScope OpenAI-compatible API (qwen3-coder-plus, qwen-max). Stored in OS keychain.",
+  },
+  {
+    id: "gateway",
+    label: "OpenUI Gateway",
+    provider: "gateway",
+    keyPlaceholder: "Paste THESYS_API_KEY…",
+    needsKey: true,
+    hint: "Routes through api.thesys.dev with live UI Autofix, 15+ providers, and BYOK on the free tier.",
+  },
+]
 
 const STARTERS = [
   {
@@ -101,6 +155,15 @@ async function openSafeUrl(url: string) {
   }
 }
 
+function guessPresetId(status: OpenUiStatus | null): string {
+  if (!status) return "qwen-local"
+  if (status.provider === "gateway") return "gateway"
+  const u = status.baseUrl.toLowerCase()
+  if (u.includes("generativelanguage.googleapis.com")) return "gemini"
+  if (u.includes("dashscope")) return "qwen-cloud"
+  return "qwen-local"
+}
+
 export interface AssistantPanelProps {
   projectId?: string
   projectName: string
@@ -119,57 +182,125 @@ export function AssistantPanel({
   onRunSecurityScan,
 }: AssistantPanelProps) {
   const [status, setStatus] = useState<OpenUiStatus | null>(null)
-  const [selectedModel, setSelectedModel] = useState("openai/gpt-5")
-  const [keyDrawerOpen, setKeyDrawerOpen] = useState(false)
+  const [selectedModel, setSelectedModel] = useState("qwen2.5-coder")
+  const [configOpen, setConfigOpen] = useState(false)
+  const [presetId, setPresetId] = useState("qwen-local")
+  const [baseUrlInput, setBaseUrlInput] = useState("http://127.0.0.1:8080/v1")
+  const [modelInput, setModelInput] = useState("qwen2.5-coder")
   const [apiKeyInput, setApiKeyInput] = useState("")
-  const [savingKey, setSavingKey] = useState(false)
-  const [keyError, setKeyError] = useState<string | null>(null)
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([])
+  const [discovering, setDiscovering] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [configError, setConfigError] = useState<string | null>(null)
   const [activeTool, setActiveTool] = useState<string | null>(null)
   const modelRef = useRef(selectedModel)
   modelRef.current = selectedModel
 
+  const activePreset = useMemo(
+    () => PRESETS.find((p) => p.id === presetId) ?? PRESETS[0],
+    [presetId]
+  )
+
   const refreshStatus = useCallback(async () => {
     const next = await getOpenUiStatus()
     setStatus(next)
-    if (next.models.length > 0 && !next.models.some((m) => m.id === modelRef.current)) {
-      setSelectedModel(next.defaultModel || next.models[0].id)
-    }
+    setPresetId(guessPresetId(next))
+    setBaseUrlInput(next.baseUrl)
+    setModelInput(next.model)
+    setSelectedModel(next.model || next.defaultModel)
   }, [])
 
   useEffect(() => {
     void refreshStatus()
   }, [refreshStatus])
 
-  const handleSaveKey = useCallback(async () => {
-    const trimmed = apiKeyInput.trim()
-    if (!trimmed) {
-      setKeyError("Paste a valid THESYS_API_KEY first.")
-      return
-    }
-    setSavingKey(true)
-    setKeyError(null)
+  const selectPreset = useCallback((preset: ProviderPreset) => {
+    setPresetId(preset.id)
+    setConfigError(null)
+    setDiscoveredModels([])
+    if (preset.baseUrl) setBaseUrlInput(preset.baseUrl)
+    if (preset.model) setModelInput(preset.model)
+  }, [])
+
+  const handleDiscover = useCallback(async () => {
+    setDiscovering(true)
+    setConfigError(null)
     try {
-      await setOpenUiApiKey(trimmed)
+      const { models } = await discoverOpenUiModels(baseUrlInput, apiKeyInput || undefined)
+      setDiscoveredModels(models)
+      if (models.length > 0 && !models.includes(modelInput)) {
+        setModelInput(models[0])
+      }
+      if (models.length === 0) {
+        setConfigError("Server responded, but no models were listed. Type the model name manually.")
+      }
+    } catch (err) {
+      setConfigError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setDiscovering(false)
+    }
+  }, [apiKeyInput, baseUrlInput, modelInput])
+
+  const handleSaveConfig = useCallback(async () => {
+    setSaving(true)
+    setConfigError(null)
+    try {
+      if (activePreset.provider === "gateway") {
+        if (!apiKeyInput.trim() && !status?.hasGatewayKey) {
+          setConfigError("Paste a valid THESYS_API_KEY first.")
+          setSaving(false)
+          return
+        }
+        await setOpenUiConfig({
+          provider: "gateway",
+          apiKey: apiKeyInput.trim() || undefined,
+        })
+      } else {
+        const cleanUrl = baseUrlInput.trim()
+        const cleanModel = modelInput.trim()
+        if (!cleanUrl) {
+          setConfigError("Enter a Base URL (e.g. http://127.0.0.1:8080/v1).")
+          setSaving(false)
+          return
+        }
+        if (!cleanModel) {
+          setConfigError("Enter a model ID (e.g. qwen2.5-coder or gemini-2.5-flash).")
+          setSaving(false)
+          return
+        }
+        const isLocal = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(cleanUrl)
+        if (!isLocal && !apiKeyInput.trim() && !status?.hasDirectKey) {
+          setConfigError("An API key is required for remote endpoints.")
+          setSaving(false)
+          return
+        }
+        await setOpenUiConfig({
+          provider: "direct",
+          baseUrl: cleanUrl,
+          model: cleanModel,
+          apiKey: apiKeyInput.trim() || undefined,
+        })
+      }
       setApiKeyInput("")
-      setKeyDrawerOpen(false)
+      setConfigOpen(false)
       await refreshStatus()
     } catch (err) {
-      setKeyError(err instanceof Error ? err.message : String(err))
+      setConfigError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSavingKey(false)
+      setSaving(false)
     }
-  }, [apiKeyInput, refreshStatus])
+  }, [activePreset.provider, apiKeyInput, baseUrlInput, modelInput, refreshStatus, status?.hasDirectKey, status?.hasGatewayKey])
 
-  const handleClearKey = useCallback(async () => {
-    setSavingKey(true)
-    setKeyError(null)
+  const handleClearKeys = useCallback(async () => {
+    setSaving(true)
+    setConfigError(null)
     try {
       await clearOpenUiApiKey()
       await refreshStatus()
     } catch (err) {
-      setKeyError(err instanceof Error ? err.message : String(err))
+      setConfigError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSavingKey(false)
+      setSaving(false)
     }
   }, [refreshStatus])
 
@@ -241,7 +372,7 @@ export function AssistantPanel({
                   signal.removeEventListener("abort", onAbort)
                   cleanup()
                   controller.error(
-                    new Error(payload.message || "OpenUI Gateway returned an error.")
+                    new Error(payload.message || "Model request failed.")
                   )
                 } else if (payload.kind === "done") {
                   setActiveTool(null)
@@ -300,7 +431,6 @@ export function AssistantPanel({
         },
         async getMessages(threadId) {
           const raw = await getOpenUiMessages(threadId)
-          // Filter out internal tool-call/tool-result messages so chat history renders cleanly.
           const visible = raw.filter((m) => {
             if (!m || typeof m !== "object") return false
             const role = (m as { role?: string }).role
@@ -360,27 +490,200 @@ export function AssistantPanel({
     [resolvedTheme]
   )
 
+  const renderProviderForm = (compact: boolean) => (
+    <div className={compact ? "space-y-2.5" : "space-y-3"}>
+      {/* Provider preset pills */}
+      <div className="grid grid-cols-2 gap-1.5">
+        {PRESETS.map((p) => {
+          const active = presetId === p.id
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => selectPreset(p)}
+              className={`h-7 rounded-md border px-2 text-[11.5px] font-medium transition-colors ${
+                active
+                  ? "border-primary/60 bg-primary/15 text-(--cream)"
+                  : "border-(--border-pixel) bg-(--bg) text-(--muted) hover:border-(--border-light) hover:text-(--cream)"
+              }`}
+            >
+              {p.label}
+            </button>
+          )
+        })}
+      </div>
+
+      <p className="text-[11.5px] leading-relaxed text-(--muted)">{activePreset.hint}</p>
+
+      {activePreset.provider === "direct" ? (
+        <>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-medium text-(--cream-dark)">Base URL</label>
+              {presetId === "qwen-local" && (
+                <div className="flex items-center gap-1.5 text-[10.5px] text-(--muted)">
+                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:8080/v1")} className="hover:text-(--cream)">
+                    :8080
+                  </button>
+                  <span>·</span>
+                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:1234/v1")} className="hover:text-(--cream)">
+                    :1234
+                  </button>
+                  <span>·</span>
+                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:11434/v1")} className="hover:text-(--cream)">
+                    :11434
+                  </button>
+                </div>
+              )}
+            </div>
+            <input
+              type="text"
+              value={baseUrlInput}
+              onChange={(e) => setBaseUrlInput(e.target.value)}
+              placeholder="http://127.0.0.1:8080/v1"
+              className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-medium text-(--cream-dark)">Model</label>
+              <button
+                type="button"
+                disabled={discovering}
+                onClick={() => void handleDiscover()}
+                className="inline-flex items-center gap-1 text-[11px] text-(--muted) hover:text-(--cream) disabled:opacity-50"
+              >
+                <AppIcon icon={RefreshCwIcon} className={`size-3 ${discovering ? "animate-spin" : ""}`} />
+                Detect models
+              </button>
+            </div>
+            {discoveredModels.length > 0 ? (
+              <select
+                value={modelInput}
+                onChange={(e) => setModelInput(e.target.value)}
+                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+              >
+                {discoveredModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={modelInput}
+                onChange={(e) => setModelInput(e.target.value)}
+                placeholder={activePreset.model ?? "qwen2.5-coder"}
+                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+              />
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-medium text-(--cream-dark)">
+                API Key {activePreset.needsKey ? "" : "(optional)"}
+              </label>
+              {status?.hasDirectKey && (
+                <span className="rounded bg-(--sev-ok)/15 px-1.5 py-px font-mono text-[10px] text-(--sev-ok)">
+                  SAVED
+                </span>
+              )}
+            </div>
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder={status?.hasDirectKey ? "Saved in keychain (paste to replace)…" : activePreset.keyPlaceholder}
+              className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleSaveConfig()
+              }}
+            />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="rounded-md border border-(--border-pixel) bg-(--bg) px-2.5 py-1.5 font-mono text-[11px] text-(--cream-dark)">
+            pnpm dlx @openuidev/cli@latest generate-api-key
+          </div>
+          <input
+            type="password"
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+            placeholder={status?.hasGatewayKey ? "Saved in keychain (paste to replace)…" : "Paste THESYS_API_KEY…"}
+            className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleSaveConfig()
+            }}
+          />
+          <div className="flex items-center justify-between text-[11px]">
+            <button
+              type="button"
+              onClick={() => void openSafeUrl("https://console.thesys.dev/keys")}
+              className="inline-flex items-center gap-1 text-(--muted) hover:text-(--cream)"
+            >
+              Thesys Console <AppIcon icon={ArrowUpRightIcon} className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void openSafeUrl("https://console.thesys.dev/byok")}
+              className="inline-flex items-center gap-1 text-(--muted) hover:text-(--cream)"
+            >
+              BYOK Setup <AppIcon icon={ArrowUpRightIcon} className="size-3" />
+            </button>
+          </div>
+        </>
+      )}
+
+      {configError && <p className="text-[11px] text-(--sev-high)">{configError}</p>}
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void handleSaveConfig()}
+          className="h-8 flex-1 rounded-md bg-primary text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Connect & Use"}
+        </button>
+        {(status?.hasDirectKey || status?.hasGatewayKey) && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleClearKeys()}
+            className="h-8 rounded-md border border-(--border-light) px-2.5 text-[11.5px] text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+          >
+            Clear key
+          </button>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <div className="cc-openui-shell flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       {/* Compact native header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
-          <span className="truncate text-[12.5px] font-medium text-(--fg-1)">Assistant</span>
+          <span className="truncate text-[12.5px] font-medium text-(--cream)">Assistant</span>
           {activeTool && (
-            <span className="truncate rounded bg-(--bg-raised) px-1.5 py-0.5 font-mono text-[10.5px] text-(--fg-3)">
+            <span className="truncate rounded bg-(--bg-raised) px-1.5 py-0.5 font-mono text-[10.5px] text-(--cream-dark)">
               {activeTool}…
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1">
-          {configured && status?.models && status.models.length > 0 && (
+          {configured && status?.provider === "gateway" && status.models.length > 0 && (
             <select
               aria-label="Model"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="h-6 max-w-[148px] truncate rounded-md border border-(--border-pixel) bg-(--bg-card) px-1.5 text-[11px] text-(--fg-2) outline-none transition-colors hover:border-(--border-light) focus:border-(--border-light)"
+              className="h-6 max-w-[140px] truncate rounded-md border border-(--border-pixel) bg-(--bg-card) px-1.5 text-[11px] text-(--cream-dark) outline-none hover:border-(--border-light)"
             >
               {status.models.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -389,15 +692,25 @@ export function AssistantPanel({
               ))}
             </select>
           )}
+          {configured && status?.provider === "direct" && (
+            <button
+              type="button"
+              onClick={() => setConfigOpen((v) => !v)}
+              title={`${status.baseUrl} · ${status.model}`}
+              className="h-6 max-w-[140px] truncate rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 font-mono text-[10.5px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
+            >
+              {status.model}
+            </button>
+          )}
 
           {desktop && (
             <button
               type="button"
-              onClick={() => setKeyDrawerOpen((v) => !v)}
-              title="OpenUI Gateway API key"
-              aria-label="OpenUI Gateway API key"
-              aria-pressed={keyDrawerOpen}
-              className="flex size-6 items-center justify-center rounded-md text-(--fg-4) transition-colors hover:bg-(--bg-raised) hover:text-(--fg-1) aria-pressed:bg-(--bg-raised) aria-pressed:text-(--fg-1)"
+              onClick={() => setConfigOpen((v) => !v)}
+              title="Model & provider settings"
+              aria-label="Model & provider settings"
+              aria-pressed={configOpen}
+              className="flex size-6 items-center justify-center rounded-md text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
             >
               <AppIcon icon={KeyIcon} className="size-3.5" />
             </button>
@@ -408,7 +721,7 @@ export function AssistantPanel({
             onClick={onToggleExpand}
             title={expanded ? "Dock to side panel" : "Expand full width"}
             aria-label={expanded ? "Dock to side panel" : "Expand full width"}
-            className="flex size-6 items-center justify-center rounded-md text-(--fg-4) transition-colors hover:bg-(--bg-raised) hover:text-(--fg-1)"
+            className="flex size-6 items-center justify-center rounded-md text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
           >
             <AppIcon icon={expanded ? CollapseIcon : ExpandIcon} className="size-3.5" />
           </button>
@@ -418,58 +731,17 @@ export function AssistantPanel({
             onClick={onClose}
             title="Close Assistant (⌘J)"
             aria-label="Close Assistant"
-            className="flex size-6 items-center justify-center rounded-md text-(--fg-4) transition-colors hover:bg-(--bg-raised) hover:text-(--fg-1)"
+            className="flex size-6 items-center justify-center rounded-md text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
           >
             <AppIcon icon={XIcon} className="size-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Inline API key drawer (OS keychain) */}
-      {keyDrawerOpen && desktop && (
-        <div className="shrink-0 border-b border-(--border-pixel) bg-(--bg-card) px-3 py-2.5 text-[12px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-(--fg-1)">OpenUI Gateway Key</span>
-            {status?.configured && (
-              <span className="rounded bg-(--sev-ok)/15 px-1.5 py-0.5 font-mono text-[10px] text-(--sev-ok)">
-                {status.keySource === "env" ? "ENV" : "KEYCHAIN"}
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-[11.5px] leading-relaxed text-(--fg-4)">
-            Stored in your OS keychain (never exposed to browser JS). Supports 15+ models and BYOK on the free tier.
-          </p>
-          <div className="mt-2 flex items-center gap-1.5">
-            <input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Paste THESYS_API_KEY…"
-              className="h-7 min-w-0 flex-1 rounded-md border border-(--border-light) bg-(--bg) px-2 font-mono text-[11.5px] text-(--fg-1) outline-none focus:border-primary"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void handleSaveKey()
-              }}
-            />
-            <button
-              type="button"
-              disabled={savingKey}
-              onClick={() => void handleSaveKey()}
-              className="h-7 shrink-0 rounded-md bg-primary px-2.5 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              Save
-            </button>
-            {status?.keySource === "keychain" && (
-              <button
-                type="button"
-                disabled={savingKey}
-                onClick={() => void handleClearKey()}
-                className="h-7 shrink-0 rounded-md border border-(--border-light) px-2 text-[11.5px] text-(--fg-3) hover:bg-(--bg-raised) hover:text-(--fg-1)"
-              >
-                Clear
-              </button>
-            )}
-          </div>
-          {keyError && <p className="mt-1.5 text-[11px] text-(--sev-high)">{keyError}</p>}
+      {/* Inline provider config drawer */}
+      {configOpen && desktop && configured && (
+        <div className="shrink-0 border-b border-(--border-pixel) bg-(--bg-card) p-3">
+          {renderProviderForm(true)}
         </div>
       )}
 
@@ -479,78 +751,30 @@ export function AssistantPanel({
           <div className="flex size-10 items-center justify-center rounded-xl border border-(--border-pixel) bg-(--bg-card)">
             <AppIcon icon={SparkleIcon} className="size-5 text-primary" />
           </div>
-          <h3 className="mt-3 text-[13.5px] font-medium text-(--fg-1)">Desktop App Required</h3>
-          <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--fg-4)">
-            CodeCity Assistant runs through the native desktop backend so your API key stays in your OS keychain.
+          <h3 className="mt-3 text-[13.5px] font-medium text-(--cream)">Desktop App Required</h3>
+          <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
+            CodeCity Assistant runs through the native desktop backend so your endpoints and keys stay local.
           </p>
         </div>
       ) : !configured ? (
-        <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-6">
+        <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
           <div className="w-full max-w-[340px] rounded-xl border border-(--border-pixel) bg-(--bg-card) p-4">
-            <div className="flex items-center gap-2">
+            <div className="mb-3 flex items-center gap-2">
               <div className="flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
                 <AppIcon icon={SparkleIcon} className="size-4" />
               </div>
               <div>
-                <h3 className="text-[13.5px] font-medium text-(--fg-1)">Connect OpenUI Gateway</h3>
-                <p className="text-[11.5px] text-(--fg-4)">Interactive charts, Mermaid &amp; file cards</p>
+                <h3 className="text-[13.5px] font-medium text-(--cream)">Connect Model</h3>
+                <p className="text-[11.5px] text-(--muted)">Qwen, Gemini, or OpenUI Gateway</p>
               </div>
             </div>
-
-            <p className="mt-3 text-[12px] leading-relaxed text-(--fg-3)">
-              Routes through <span className="font-mono text-(--fg-2)">api.thesys.dev</span> with live UI Autofix, 15+ providers, and BYOK on the free tier. Your key stays in the OS keychain.
-            </p>
-
-            <div className="mt-3 rounded-lg border border-(--border-pixel) bg-(--bg) px-2.5 py-2 font-mono text-[11px] text-(--fg-2)">
-              pnpm dlx @openuidev/cli@latest generate-api-key
-            </div>
-
-            <div className="mt-3 flex flex-col gap-2">
-              <input
-                type="password"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder="Paste THESYS_API_KEY…"
-                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--fg-1) outline-none focus:border-primary"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleSaveKey()
-                }}
-              />
-              {keyError && <p className="text-[11px] text-(--sev-high)">{keyError}</p>}
-              <button
-                type="button"
-                disabled={savingKey}
-                onClick={() => void handleSaveKey()}
-                className="h-8 w-full rounded-md bg-primary text-[12.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {savingKey ? "Saving…" : "Save to Keychain"}
-              </button>
-            </div>
-
-            <div className="mt-3 flex items-center justify-between border-t border-(--border-pixel) pt-2.5 text-[11.5px]">
-              <button
-                type="button"
-                onClick={() => void openSafeUrl("https://console.thesys.dev/keys")}
-                className="inline-flex items-center gap-1 text-(--fg-3) transition-colors hover:text-(--fg-1)"
-              >
-                Thesys Console
-                <AppIcon icon={ArrowUpRightIcon} className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void openSafeUrl("https://console.thesys.dev/byok")}
-                className="inline-flex items-center gap-1 text-(--fg-3) transition-colors hover:text-(--fg-1)"
-              >
-                BYOK Setup
-                <AppIcon icon={ArrowUpRightIcon} className="size-3" />
-              </button>
-            </div>
+            {renderProviderForm(false)}
           </div>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-hidden">
           <AgentInterface
-            key={projectId ?? "none"}
+            key={`${projectId ?? "none"}-${status?.provider}-${status?.model}`}
             llm={llm}
             storage={storage}
             componentLibrary={library}

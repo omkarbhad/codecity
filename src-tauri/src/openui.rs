@@ -12,8 +12,15 @@ use crate::files;
 
 const GATEWAY_CHAT_URL: &str = "https://api.thesys.dev/v1/chat/completions";
 const OPENUI_SYSTEM_PROMPT: &str = include_str!("openui_system_prompt.txt");
+const OPENUI_DIRECT_SYSTEM_PROMPT: &str = include_str!("openui_direct_system_prompt.txt");
 const MAX_TOOL_ROUNDS: usize = 6;
 const MAX_SOURCE_LINES: usize = 200;
+
+pub const SETTING_PROVIDER: &str = "openui_provider";
+pub const SETTING_BASE_URL: &str = "openui_base_url";
+pub const SETTING_MODEL: &str = "openui_model";
+pub const DEFAULT_DIRECT_BASE_URL: &str = "http://127.0.0.1:8080/v1";
+pub const DEFAULT_DIRECT_MODEL: &str = "qwen2.5-coder";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -504,17 +511,120 @@ struct PendingToolCall {
     arguments: String,
 }
 
+pub fn is_localhost_url(url: &str) -> bool {
+    let lower = url.trim().to_lowercase();
+    lower.starts_with("http://localhost")
+        || lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("http://[::1]")
+}
+
+pub fn chat_completions_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/chat/completions")
+    }
+}
+
+pub async fn discover_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("Base URL must start with http:// or https://".to_string());
+    }
+    let url = format!("{trimmed}/models");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.get(&url);
+    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+        req = req.bearer_auth(key.trim());
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach {url}: {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        let (_, msg) = parse_gateway_error(&body, status);
+        return Err(msg);
+    }
+    let val: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut ids = Vec::new();
+    if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                // Gemini returns "models/gemini-2.5-flash"; strip leading "models/" if present.
+                ids.push(id.strip_prefix("models/").unwrap_or(id).to_string());
+            }
+        }
+    }
+    Ok(ids)
+}
+
 pub fn spawn_chat_stream(
     app_handle: AppHandle,
     db: &Database,
     streams: ActiveStreams,
     params: ChatRequestParams,
 ) -> Result<(), String> {
-    let model = validate_model(params.model.as_deref())?;
-    let api_key = db.thesys_api_key().ok_or_else(|| {
-        "OpenUI Gateway API key is not configured. Add THESYS_API_KEY in Assistant settings or your environment."
-            .to_string()
-    })?;
+    let provider = db
+        .get_setting(SETTING_PROVIDER)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "direct".to_string());
+
+    let (endpoint_url, model_id, api_key_opt, base_prompt) = if provider == "gateway" {
+        let model = validate_model(params.model.as_deref())?;
+        let api_key = db.thesys_api_key().ok_or_else(|| {
+            "OpenUI Gateway API key is not configured. Add THESYS_API_KEY in Assistant settings or switch to Qwen / Gemini."
+                .to_string()
+        })?;
+        (
+            GATEWAY_CHAT_URL.to_string(),
+            model.to_string(),
+            Some(api_key),
+            OPENUI_SYSTEM_PROMPT,
+        )
+    } else {
+        let base_url = db
+            .get_setting(SETTING_BASE_URL)
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_DIRECT_BASE_URL.to_string());
+        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+            return Err("Provider Base URL must start with http:// or https://".to_string());
+        }
+        let saved_model = db
+            .get_setting(SETTING_MODEL)
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_DIRECT_MODEL.to_string());
+        let model = params
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(saved_model.as_str())
+            .to_string();
+        let api_key = db.direct_api_key(&base_url);
+        if api_key.is_none() && !is_localhost_url(&base_url) {
+            return Err(
+                "API key is required for remote endpoints (Gemini / DashScope Qwen). Add it in Assistant settings."
+                    .to_string(),
+            );
+        }
+        (
+            chat_completions_url(&base_url),
+            model,
+            api_key,
+            OPENUI_DIRECT_SYSTEM_PROMPT,
+        )
+    };
 
     let project = db
         .get_project(&params.project_id)?
@@ -532,13 +642,15 @@ pub fn spawn_chat_stream(
     let user_message = params.user_message.clone();
     let system_prompt = format!(
         "{}{}",
-        OPENUI_SYSTEM_PROMPT,
+        base_prompt,
         build_project_summary(&project.name, snapshot.as_ref())
     );
+    let is_direct = provider != "gateway";
 
     tauri::async_runtime::spawn(async move {
         let client = reqwest::Client::new();
         let tools = tool_declarations();
+        let mut send_tools = true;
 
         let mut conversation: Vec<Value> = Vec::with_capacity(history.len() + 2);
         conversation.push(json!({ "role": "system", "content": system_prompt }));
@@ -549,19 +661,23 @@ pub fn spawn_chat_stream(
         let mut completed_ok = false;
 
         'rounds: for _round in 0..MAX_TOOL_ROUNDS {
-            let body = json!({
-                "model": model,
+            let mut body = json!({
+                "model": model_id,
                 "messages": conversation,
-                "tools": tools,
                 "stream": true,
             });
+            if send_tools {
+                body["tools"] = tools.clone();
+            }
 
-            let send_fut = client
-                .post(GATEWAY_CHAT_URL)
-                .bearer_auth(&api_key)
+            let mut req = client
+                .post(&endpoint_url)
                 .header("Content-Type", "application/json")
-                .json(&body)
-                .send();
+                .json(&body);
+            if let Some(ref key) = api_key_opt {
+                req = req.bearer_auth(key);
+            }
+            let send_fut = req.send();
 
             let resp = tokio::select! {
                 _ = &mut cancel_rx => {
@@ -573,7 +689,7 @@ pub fn spawn_chat_stream(
                         let _ = app_handle.emit(&event_name, json!({
                             "kind": "error",
                             "errorType": "network_error",
-                            "message": format!("Could not reach OpenUI Gateway: {e}"),
+                            "message": format!("Could not reach {endpoint_url}: {e}"),
                         }));
                         break 'rounds;
                     }
@@ -583,6 +699,11 @@ pub fn spawn_chat_stream(
             if !resp.status().is_success() {
                 let status = resp.status().as_u16();
                 let raw = resp.text().await.unwrap_or_default();
+                // Some local Qwen/llama-server builds reject `tools` with 400; retry cleanly without tools.
+                if is_direct && send_tools && status == 400 && raw.to_lowercase().contains("tool") {
+                    send_tools = false;
+                    continue 'rounds;
+                }
                 let (err_type, err_msg) = parse_gateway_error(&raw, status);
                 let _ = app_handle.emit(
                     &event_name,
