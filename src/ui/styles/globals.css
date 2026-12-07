@@ -53,10 +53,10 @@
   --fg-5: var(--dim);
   --fg-6: var(--very-dim);
 
-  /* ── Brand / accent — BoardUI electric blue ────────────── */
-  --lime:         #3392ff;   /* BoardUI blue-400 */
-  --lime-dark:    #2563eb;   /* blue-600 */
-  --lime-shadow:  #1e3a8a;   /* blue-900 */
+  /* ── Brand / accent — CodeCity crimson red ─────────────── */
+  --lime:         #ef4444;   /* red-500 */
+  --lime-dark:    #dc2626;   /* red-600 */
+  --lime-shadow:  #7f1d1d;   /* red-900 */
 
   --accent:        var(--lime);
   --accent-shadow: var(--lime-shadow);
@@ -68,10 +68,10 @@
   --sidebar-wash:      none;
   --md-prose:          #d4d4d4;
   --md-heading:        #fafafa;
-  --md-code-fg:        #c4b5fd;
-  --md-code-bg:        rgba(255, 255, 255, 0.065);
-  --md-link:           #3392ff;
-  --md-quote-border:   rgba(51, 146, 255, 0.45);
+  --md-code-fg:        #60a5fa;
+  --md-code-bg:        rgba(96, 165, 250, 0.10);
+  --md-link:           #60a5fa;
+  --md-quote-border:   rgba(96, 165, 250, 0.45);
 
   /* ── Severity / status ─────────────────────────────────── */
   --sev-high:     #f43f5e;  --sev-high-shadow:    #881337;
@@ -117,6 +117,19 @@
   --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
+  /* Re-tint BoardUI's accent ramp to CodeCity crimson red */
+  --color-accent-50:  var(--color-red-50);
+  --color-accent-100: var(--color-red-100);
+  --color-accent-200: var(--color-red-200);
+  --color-accent-300: var(--color-red-300);
+  --color-accent-400: var(--color-red-400);
+  --color-accent-500: var(--color-red-500);
+  --color-accent-600: var(--color-red-600);
+  --color-accent-700: var(--color-red-700);
+  --color-accent-800: var(--color-red-800);
+  --color-accent-900: var(--color-red-900);
+  --color-accent-950: var(--color-red-950);
+
   --color-background: #171717;
   --color-foreground: #fafafa;
 
@@ -126,7 +139,7 @@
   --color-popover: #262626;
   --color-popover-foreground: #fafafa;
 
-  --color-primary: #3392ff;
+  --color-primary: #ef4444;
   --color-primary-foreground: #ffffff;
 
   --color-secondary: #262626;
@@ -140,7 +153,7 @@
 
   --color-border: #262626;
   --color-input: #404040;
-  --color-ring: #3392ff;
+  --color-ring: #ef4444;
 
   --color-destructive: #f43f5e;
   --color-destructive-foreground: #ffffff;
@@ -343,12 +356,12 @@
 :root {
   --sidebar: #121212;
   --sidebar-foreground: #fafafa;
-  --sidebar-primary: #3392ff;
+  --sidebar-primary: #ef4444;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #262626;
   --sidebar-accent-foreground: #fafafa;
   --sidebar-border: #262626;
-  --sidebar-ring: #3392ff;
+  --sidebar-ring: #ef4444;
 }
 
 @theme inline {
@@ -365,12 +378,12 @@
 .dark {
   --sidebar: #121212;
   --sidebar-foreground: #fafafa;
-  --sidebar-primary: #3392ff;
+  --sidebar-primary: #ef4444;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #262626;
   --sidebar-accent-foreground: #fafafa;
   --sidebar-border: #262626;
-  --sidebar-ring: #3392ff;
+  --sidebar-ring: #ef4444;
 }
 
 /* ============================================================
@@ -409,20 +422,20 @@
   --dim:          #a3a3a3;   /* BoardUI neutral-400 — text-tertiary */
   --very-dim:     #d4d4d4;   /* BoardUI neutral-300 */
 
-  /* BoardUI blue accent on light surfaces */
-  --lime:         #2b7fff;   /* BoardUI accent-500 */
-  --lime-dark:    #155dfc;   /* BoardUI accent-600 */
-  --lime-shadow:  #193cb8;   /* BoardUI accent-800 */
+  /* CodeCity crimson red accent on light surfaces */
+  --lime:         #dc2626;   /* red-600 */
+  --lime-dark:    #b91c1c;   /* red-700 */
+  --lime-shadow:  #7f1d1d;   /* red-900 */
   --btn-primary-bg:    var(--gradient-button-primary-default);
   --btn-primary-hover: var(--gradient-button-primary-hover);
   --surface-wash:      none;
   --sidebar-wash:      none;
   --md-prose:          #262626;
   --md-heading:        #0a0a0a;
-  --md-code-fg:        #5b46e5;
-  --md-code-bg:        rgba(10, 10, 10, 0.05);
+  --md-code-fg:        #155dfc;
+  --md-code-bg:        rgba(21, 93, 252, 0.08);
   --md-link:           #155dfc;
-  --md-quote-border:   rgba(43, 127, 255, 0.4);
+  --md-quote-border:   rgba(21, 93, 252, 0.4);
   --sev-high:     #e11d48;
   --sev-med:      #ea580c;
   --sev-low:      #155dfc;
@@ -437,9 +450,9 @@
   --color-card-foreground: #0a0a0a;
   --color-popover: #ffffff;
   --color-popover-foreground: #0a0a0a;
-  --color-primary: #2b7fff;
+  --color-primary: #dc2626;
   --color-primary-foreground: #ffffff;
-  --color-ring: #2b7fff;
+  --color-ring: #dc2626;
   --color-success: #16a34a;
   --color-success-foreground: #ffffff;
   --color-secondary: #ebebeb;
