@@ -639,14 +639,14 @@ async fn dispatch_rpc(
             Ok(Value::Null)
         }
 
-        // OpenUI Assistant (Direct Qwen / Gemini / OpenUI Gateway + SQLite threads)
+        // OpenUI Assistant (Built-in Demo / Direct Qwen / Gemini / OpenUI Gateway + SQLite threads)
         "openui.status" => {
             let provider = state
                 .db
                 .get_setting(openui::SETTING_PROVIDER)
                 .ok()
                 .flatten()
-                .unwrap_or_else(|| "direct".to_string());
+                .unwrap_or_else(|| "demo".to_string());
             let base_url = state
                 .db
                 .get_setting(openui::SETTING_BASE_URL)
@@ -669,7 +669,9 @@ async fn dispatch_rpc(
                 .ok()
                 .flatten()
                 .is_some();
-            let configured = if provider == "gateway" {
+            let configured = if provider == "demo" {
+                true
+            } else if provider == "gateway" {
                 has_gateway_key
             } else {
                 direct_saved && (openui::is_localhost_url(&base_url) || has_direct_key)
@@ -678,7 +680,13 @@ async fn dispatch_rpc(
                 "configured": configured,
                 "provider": provider,
                 "baseUrl": base_url,
-                "model": if provider == "gateway" { openui::DEFAULT_MODEL.to_string() } else { direct_model },
+                "model": if provider == "demo" {
+                    "built-in-demo".to_string()
+                } else if provider == "gateway" {
+                    openui::DEFAULT_MODEL.to_string()
+                } else {
+                    direct_model
+                },
                 "hasGatewayKey": has_gateway_key,
                 "hasDirectKey": has_direct_key,
                 "keySource": state.db.thesys_key_source(),
@@ -688,10 +696,10 @@ async fn dispatch_rpc(
         }
         "openui.setConfig" => {
             let params: OpenUiConfigParams = parse_params(params)?;
-            let provider = if params.provider == "gateway" {
-                "gateway"
-            } else {
-                "direct"
+            let provider = match params.provider.as_str() {
+                "gateway" => "gateway",
+                "demo" => "demo",
+                _ => "direct",
             };
             state
                 .db

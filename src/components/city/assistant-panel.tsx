@@ -54,7 +54,7 @@ interface OpenUiChunkEvent {
 interface ProviderPreset {
   id: string
   label: string
-  provider: "direct" | "gateway"
+  provider: "demo" | "direct" | "gateway"
   baseUrl?: string
   model?: string
   keyPlaceholder?: string
@@ -63,6 +63,13 @@ interface ProviderPreset {
 }
 
 const PRESETS: ProviderPreset[] = [
+  {
+    id: "demo",
+    label: "Built-in Demo",
+    provider: "demo",
+    needsKey: false,
+    hint: "Instant offline mode: queries your real project snapshot in Rust and streams live OpenUI Mermaid diagrams, hotspots, and clickable file cards.",
+  },
   {
     id: "qwen-local",
     label: "Qwen Local",
@@ -82,16 +89,6 @@ const PRESETS: ProviderPreset[] = [
     keyPlaceholder: "Paste GEMINI_API_KEY…",
     needsKey: true,
     hint: "Direct Google Gemini OpenAI-compatible API (gemini-2.5-flash, gemini-2.5-pro). Stored in OS keychain.",
-  },
-  {
-    id: "qwen-cloud",
-    label: "Qwen Cloud",
-    provider: "direct",
-    baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    model: "qwen3-coder-plus",
-    keyPlaceholder: "Paste DASHSCOPE_API_KEY…",
-    needsKey: true,
-    hint: "Alibaba Cloud DashScope OpenAI-compatible API (qwen3-coder-plus, qwen-max). Stored in OS keychain.",
   },
   {
     id: "gateway",
@@ -156,11 +153,10 @@ async function openSafeUrl(url: string) {
 }
 
 function guessPresetId(status: OpenUiStatus | null): string {
-  if (!status) return "qwen-local"
+  if (!status || status.provider === "demo") return "demo"
   if (status.provider === "gateway") return "gateway"
   const u = status.baseUrl.toLowerCase()
   if (u.includes("generativelanguage.googleapis.com")) return "gemini"
-  if (u.includes("dashscope")) return "qwen-cloud"
   return "qwen-local"
 }
 
@@ -245,7 +241,9 @@ export function AssistantPanel({
     setSaving(true)
     setConfigError(null)
     try {
-      if (activePreset.provider === "gateway") {
+      if (activePreset.provider === "demo") {
+        await setOpenUiConfig({ provider: "demo" })
+      } else if (activePreset.provider === "gateway") {
         if (!apiKeyInput.trim() && !status?.hasGatewayKey) {
           setConfigError("Paste a valid THESYS_API_KEY first.")
           setSaving(false)
@@ -515,7 +513,7 @@ export function AssistantPanel({
 
       <p className="text-[11.5px] leading-relaxed text-(--muted)">{activePreset.hint}</p>
 
-      {activePreset.provider === "direct" ? (
+      {activePreset.provider === "demo" ? null : activePreset.provider === "direct" ? (
         <>
           <div className="space-y-1">
             <div className="flex items-center justify-between">
@@ -696,14 +694,14 @@ export function AssistantPanel({
               ))}
             </select>
           )}
-          {configured && status?.provider === "direct" && (
+          {configured && (status?.provider === "direct" || status?.provider === "demo") && (
             <button
               type="button"
               onClick={() => setConfigOpen((v) => !v)}
-              title={`${status.baseUrl} · ${status.model}`}
+              title={status.provider === "demo" ? "Built-in Demo (click to switch model)" : `${status.baseUrl} · ${status.model}`}
               className="h-6 max-w-[140px] truncate rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 font-mono text-[10.5px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
             >
-              {status.model}
+              {status.provider === "demo" ? "Demo" : status.model}
             </button>
           )}
 

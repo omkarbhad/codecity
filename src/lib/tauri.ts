@@ -401,7 +401,7 @@ export interface OpenUiModelOption {
 
 export interface OpenUiStatus {
   configured: boolean
-  provider: "direct" | "gateway"
+  provider: "demo" | "direct" | "gateway"
   baseUrl: string
   model: string
   hasGatewayKey: boolean
@@ -439,7 +439,7 @@ export async function getOpenUiStatus(): Promise<OpenUiStatus> {
 }
 
 export async function setOpenUiConfig(params: {
-  provider: "direct" | "gateway"
+  provider: "demo" | "direct" | "gateway"
   baseUrl?: string
   model?: string
   apiKey?: string

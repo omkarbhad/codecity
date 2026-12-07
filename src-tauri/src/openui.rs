@@ -527,24 +527,183 @@ pub fn chat_completions_url(base_url: &str) -> String {
     }
 }
 
+fn sanitize_api_key(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control() && !c.is_whitespace()).collect()
+}
+
+fn format_reqwest_error(e: &reqwest::Error) -> String {
+    let mut parts = vec![e.to_string()];
+    let mut cur = std::error::Error::source(e);
+    while let Some(src) = cur {
+        parts.push(src.to_string());
+        cur = src.source();
+    }
+    parts.join(" → ")
+}
+
+fn build_http_client(timeout_secs: Option<u64>) -> Result<reqwest::Client, String> {
+    let mut b = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .user_agent("CodeCity/0.1.2")
+        .http1_only();
+    if let Some(secs) = timeout_secs {
+        b = b.timeout(std::time::Duration::from_secs(secs));
+    }
+    b.build().map_err(|e| e.to_string())
+}
+
+fn esc_openui(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "")
+}
+
+/// Generate a live OpenUI Lang response directly from the active project's
+/// `CitySnapshot` so Assistant works immediately for local testing without an API key.
+fn build_demo_openui_response(
+    project_name: &str,
+    user_text: &str,
+    snapshot: Option<&CitySnapshot>,
+) -> String {
+    let Some(snap) = snapshot else {
+        return format!(
+            "root = Stack([hdr])\nhdr = CardHeader(\"{}\", \"No snapshot analyzed yet. Run analysis on this project to inspect files, hubs, and call graphs.\")",
+            esc_openui(project_name)
+        );
+    };
+
+    let lower = user_text.to_lowercase();
+    let mut files_by_hub: Vec<_> = snap.files.iter().collect();
+    files_by_hub.sort_by_key(|f| std::cmp::Reverse((f.in_degree, f.lines)));
+
+    let mut files_by_cplx: Vec<_> = snap.files.iter().collect();
+    files_by_cplx.sort_by_key(|f| std::cmp::Reverse((f.complexity, f.lines)));
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut children: Vec<String> = Vec::new();
+
+    lines.push(format!(
+        "hdr = CardHeader(\"{} — Architecture Snapshot\", \"{} files · {} lines · {} functions · {} districts (Built-in Demo mode)\")",
+        esc_openui(project_name),
+        snap.stats.total_files,
+        snap.stats.total_lines,
+        snap.stats.total_functions,
+        snap.districts.len(),
+    ));
+    children.push("hdr".to_string());
+
+    // Build a real Mermaid flowchart from the top connected files in the snapshot.
+    let mut edges: Vec<String> = Vec::new();
+    for f in files_by_hub.iter().take(6) {
+        let from_name = f.path.rsplit('/').next().unwrap_or(&f.path);
+        let from_id = format!("n{}", edges.len());
+        for imp in f.imports.iter().take(2) {
+            let to_name = imp.rsplit('/').next().unwrap_or(imp);
+            let to_id = format!("t{}", edges.len());
+            edges.push(format!(
+                "  {from_id}[\"{}\"] --> {to_id}[\"{}\"]",
+                from_name.replace('"', "'"),
+                to_name.replace('"', "'"),
+            ));
+            if edges.len() >= 8 {
+                break;
+            }
+        }
+        if edges.len() >= 8 {
+            break;
+        }
+    }
+    if !edges.is_empty() && !lower.contains("audit") {
+        let mermaid = format!("flowchart LR\\n{}", edges.join("\\n"));
+        lines.push(format!(
+            "diag = CodeCityMermaid(\"{}\", \"Top Module Dependencies\")",
+            mermaid.replace('"', "\\\"")
+        ));
+        children.push("diag".to_string());
+    }
+
+    // Complexity / audit list from real snapshot files
+    if lower.contains("audit") || lower.contains("risk") || lower.contains("complex") {
+        let findings: Vec<String> = files_by_cplx
+            .iter()
+            .take(5)
+            .map(|f| {
+                let sev = if f.complexity >= 25 {
+                    "high"
+                } else if f.complexity >= 10 {
+                    "medium"
+                } else {
+                    "low"
+                };
+                format!(
+                    "{{ severity: \"{}\", title: \"Complexity {} ({} lines, {} imports)\", path: \"{}\", line: 1, detail: \"District: {} · {} functions\" }}",
+                    sev,
+                    f.complexity,
+                    f.lines,
+                    f.imports.len(),
+                    esc_openui(&f.path),
+                    esc_openui(&f.district),
+                    f.functions.len(),
+                )
+            })
+            .collect();
+        lines.push(format!(
+            "sec = CodeCitySecurityList(\"Complexity & Coupling Hotspots\", [{}])",
+            findings.join(", ")
+        ));
+        children.push("sec".to_string());
+    }
+
+    // Clickable CodeCityFileCard items for the top files
+    let featured = if lower.contains("complex") {
+        &files_by_cplx
+    } else {
+        &files_by_hub
+    };
+    for (idx, f) in featured.iter().take(4).enumerate() {
+        let var = format!("f{idx}");
+        let lang = if f.language.is_empty() {
+            "File"
+        } else {
+            f.language.as_str()
+        };
+        let summary = format!(
+            "District: {} · {} functions · {} imports · imported by {} files.",
+            f.district,
+            f.functions.len(),
+            f.imports.len(),
+            f.imported_by.len(),
+        );
+        lines.push(format!(
+            "{var} = CodeCityFileCard(\"{}\", \"{}\", \"{}\", {}, {}, 1)",
+            esc_openui(&f.path),
+            esc_openui(&summary),
+            esc_openui(lang),
+            f.lines,
+            f.complexity,
+        ));
+        children.push(var);
+    }
+
+    format!("root = Stack([{}])\n{}", children.join(", "), lines.join("\n"))
+}
+
 pub async fn discover_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
     let trimmed = base_url.trim().trim_end_matches('/');
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
         return Err("Base URL must start with http:// or https://".to_string());
     }
     let url = format!("{trimmed}/models");
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(6))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = build_http_client(Some(8))?;
     let mut req = client.get(&url);
-    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
-        req = req.bearer_auth(key.trim());
+    if let Some(key) = api_key.map(sanitize_api_key).filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
     }
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("Could not reach {url}: {e}"))?;
+        .map_err(|e| format!("Could not reach {url}: {}", format_reqwest_error(&e)))?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
@@ -574,12 +733,83 @@ pub fn spawn_chat_stream(
         .get_setting(SETTING_PROVIDER)
         .ok()
         .flatten()
-        .unwrap_or_else(|| "direct".to_string());
+        .unwrap_or_else(|| "demo".to_string());
+
+    let project = db
+        .get_project(&params.project_id)?
+        .ok_or_else(|| "Project not found".to_string())?;
+    let snapshot = db.get_snapshot(&params.project_id).ok().flatten();
+
+    // Built-in Demo mode: streams real OpenUI Lang built from the project's snapshot
+    // over the exact same SSE pipeline, so Assistant works immediately without any API key.
+    if provider == "demo" {
+        let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
+        streams.register(params.request_id.clone(), cancel_tx);
+        let event_name = format!("openui:chunk:{}", params.request_id);
+        let request_id = params.request_id.clone();
+        let thread_id = params.thread_id.clone();
+        let user_message = params.user_message.clone();
+        let user_text = user_message
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let project_name = project.name.clone();
+
+        tauri::async_runtime::spawn(async move {
+            let _ = app_handle.emit(&event_name, json!({ "kind": "tool", "name": "overview" }));
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let _ = app_handle.emit(&event_name, json!({ "kind": "tool", "name": "hubs" }));
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+
+            let full = build_demo_openui_response(&project_name, &user_text, snapshot.as_ref());
+            let mut cancelled = false;
+            for line in full.lines() {
+                if cancel_rx.try_recv().is_ok() {
+                    cancelled = true;
+                    break;
+                }
+                let piece = format!("{line}\n");
+                let chunk = json!({
+                    "id": format!("demo-{}", request_id),
+                    "object": "chat.completion.chunk",
+                    "choices": [{
+                        "index": 0,
+                        "delta": { "role": "assistant", "content": piece },
+                        "finish_reason": Value::Null
+                    }]
+                });
+                let _ = app_handle.emit(&event_name, json!({ "kind": "chunk", "data": chunk }));
+                tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+            }
+            if !cancelled {
+                let stop_chunk = json!({
+                    "id": format!("demo-{}", request_id),
+                    "object": "chat.completion.chunk",
+                    "choices": [{
+                        "index": 0,
+                        "delta": {},
+                        "finish_reason": "stop"
+                    }]
+                });
+                let _ = app_handle.emit(&event_name, json!({ "kind": "chunk", "data": stop_chunk }));
+                if let Ok(write_db) = Database::new() {
+                    let _ = write_db.append_openui_messages(
+                        &thread_id,
+                        &[user_message, json!({ "role": "assistant", "content": full })],
+                    );
+                }
+            }
+            streams.remove(&request_id);
+            let _ = app_handle.emit(&event_name, json!({ "kind": "done" }));
+        });
+        return Ok(());
+    }
 
     let (endpoint_url, model_id, api_key_opt, base_prompt) = if provider == "gateway" {
         let model = validate_model(params.model.as_deref())?;
-        let api_key = db.thesys_api_key().ok_or_else(|| {
-            "OpenUI Gateway API key is not configured. Add THESYS_API_KEY in Assistant settings or switch to Qwen / Gemini."
+        let api_key = db.thesys_api_key().map(|k| sanitize_api_key(&k)).ok_or_else(|| {
+            "OpenUI Gateway API key is not configured. Add THESYS_API_KEY in Assistant settings or switch to Built-in Demo / Qwen / Gemini."
                 .to_string()
         })?;
         (
@@ -611,7 +841,10 @@ pub fn spawn_chat_stream(
             .filter(|s| !s.is_empty())
             .unwrap_or(saved_model.as_str())
             .to_string();
-        let api_key = db.direct_api_key(&base_url);
+        let api_key = db
+            .direct_api_key(&base_url)
+            .map(|k| sanitize_api_key(&k))
+            .filter(|k| !k.is_empty());
         if api_key.is_none() && !is_localhost_url(&base_url) {
             return Err(
                 "API key is required for remote endpoints (Gemini / DashScope Qwen). Add it in Assistant settings."
@@ -626,10 +859,6 @@ pub fn spawn_chat_stream(
         )
     };
 
-    let project = db
-        .get_project(&params.project_id)?
-        .ok_or_else(|| "Project not found".to_string())?;
-    let snapshot = db.get_snapshot(&params.project_id).ok().flatten();
     let history = db.get_openui_messages(&params.thread_id)?;
     let repo_root = files::local_project_root(db, &project.repo_url).ok();
 
@@ -648,7 +877,19 @@ pub fn spawn_chat_stream(
     let is_direct = provider != "gateway";
 
     tauri::async_runtime::spawn(async move {
-        let client = reqwest::Client::new();
+        let client = match build_http_client(None) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = app_handle.emit(&event_name, json!({
+                    "kind": "error",
+                    "errorType": "client_error",
+                    "message": e,
+                }));
+                streams.remove(&request_id);
+                let _ = app_handle.emit(&event_name, json!({ "kind": "done" }));
+                return;
+            }
+        };
         let tools = tool_declarations();
         let mut send_tools = true;
 
@@ -689,7 +930,7 @@ pub fn spawn_chat_stream(
                         let _ = app_handle.emit(&event_name, json!({
                             "kind": "error",
                             "errorType": "network_error",
-                            "message": format!("Could not reach {endpoint_url}: {e}"),
+                            "message": format!("Could not reach {endpoint_url}: {}", format_reqwest_error(&e)),
                         }));
                         break 'rounds;
                     }
