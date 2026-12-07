@@ -9,6 +9,7 @@ import { MiniCityPreview } from "@/components/city/mini-city-preview"
 import type { CitySnapshot } from "@/lib/types/city"
 import { getProjectSnapshot, deleteProject as deleteProjectTauri, refreshAnalysis, getProject, cancelProject } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
+import { ProjectIcon } from "@/components/project-icon"
 import { fetchProjects, type Project } from "@/lib/projects"
 import { EmptyState } from "@/components/ui/empty-state"
 
@@ -265,9 +266,12 @@ function ProjectCard({
     return (
       <div className={`group/row relative grid min-h-12 grid-cols-[minmax(0,1.6fr)_88px_72px_72px_88px_auto] items-center gap-3 border-b border-(--border-pixel) px-3.5 py-2 transition-colors last:border-b-0 hover:bg-(--bg-card) ${isQueued ? "opacity-70" : ""}`}>
         {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 rounded-[inherit]" />}
-        <div className="min-w-0 truncate text-[13.5px]">
-          <span className="text-(--muted)">{owner}/</span>
-          <span className="font-medium text-(--cream)">{repo}</span>
+        <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
+          <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-5 shrink-0" />
+          <div className="min-w-0 truncate">
+            <span className="text-(--muted)">{owner}/</span>
+            <span className="font-medium text-(--cream)">{repo}</span>
+          </div>
         </div>
         <span className={`text-[12px] ${isFailed ? "text-(--sev-high)" : isActive ? "text-primary" : "text-(--muted)"}`}>
           {isActive ? `${currentProgress}%` : statusWord ?? "Ready"}
@@ -342,12 +346,14 @@ function ProjectCard({
         </div>
       </div>
 
-      <div className="min-w-0 px-1">
-        <h3 className="truncate text-[14px] leading-tight tracking-[-0.01em]">
-          <span className="text-(--muted)">{owner}/</span>
-          <span className="font-medium text-(--cream)">{repo}</span>
-        </h3>
-        {/* One line of facts, spaced apart rather than punctuated */}
+      <div className="flex min-w-0 items-start gap-2.5 px-1">
+        <ProjectIcon name={repo} repoUrl={project.repoUrl} className="mt-0.5 size-6 shrink-0 rounded-[6px]" />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[14px] leading-tight tracking-[-0.01em]">
+            <span className="text-(--muted)">{owner}/</span>
+            <span className="font-medium text-(--cream)">{repo}</span>
+          </h3>
+          {/* One line of facts, spaced apart rather than punctuated */}
         <p className="mt-1 flex items-center gap-2.5 truncate text-[12px] tabular-nums text-(--muted)">
           {isCompleted && (
             <>
@@ -364,6 +370,7 @@ function ProjectCard({
           {!isCompleted && !isActive && statusWord && <span className={isFailed ? "text-(--sev-high)" : undefined}>{statusWord}</span>}
           <span className="shrink-0">{timeAgo(project.createdAt)}</span>
         </p>
+        </div>
       </div>
     </div>
   )
