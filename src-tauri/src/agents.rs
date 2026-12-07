@@ -16,7 +16,6 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use once_cell::sync::Lazy;
@@ -111,14 +110,24 @@ fn read_tail(path: &Path) -> Option<String> {
     let len = file.metadata().ok()?.len();
     let start = len.saturating_sub(TAIL_BYTES);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity((len - start) as usize);
     file.read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    if start == 0 {
-        return Some(text);
+    if start > 0 {
+        // The first line is cut off mid-way; drop it
+        let newline = bytes.iter().position(|&b| b == b'\n')?;
+        bytes.drain(..=newline);
     }
-    // The first line is cut off mid-way; drop it
-    text.find('\n').map(|newline| text[newline + 1..].to_string())
+    // Valid UTF-8 (the usual case) is reused as-is, without a copy
+    Some(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
+/// Claude Code names a project's transcript folder after its working directory,
+/// with every character other than a letter or digit replaced by `-`.
+fn claude_folder_name(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
 }
 
 /// `path` relative to the project, or None when it is outside it.
@@ -179,8 +188,18 @@ fn session_id(path: &Path) -> String {
 }
 
 fn claude_sessions(projects_dir: &Path, root: &Path) -> Vec<AgentSession> {
+    // Only sessions started in the project, inside it, or in a folder above it
+    // can have touched its files; skip every other project's transcripts.
+    let root_folder = claude_folder_name(root);
     let mut transcripts = Vec::new();
-    recent_transcripts(projects_dir, 1, &mut transcripts);
+    if let Ok(entries) = fs::read_dir(projects_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if root_folder.starts_with(&name) || name.starts_with(&root_folder) {
+                recent_transcripts(&entry.path(), 0, &mut transcripts);
+            }
+        }
+    }
     let root_text = root.to_string_lossy();
 
     transcripts
@@ -273,10 +292,11 @@ fn codex_cwd(path: &Path) -> Option<PathBuf> {
 
 /// Paths `git status` reports as changed or untracked, relative to `root`.
 fn uncommitted_files(root: &Path) -> Vec<String> {
-    let Ok(output) = Command::new("git")
+    let Ok(output) = crate::analysis::pipeline::process::std_command("git")
         .arg("-C")
         .arg(root)
-        .args(["status", "--porcelain", "-z", "--untracked-files=all"])
+        // A repository's own config must not run programs (fsmonitor) on our behalf
+        .args(["-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all"])
         .output()
     else {
         return Vec::new();
@@ -285,7 +305,7 @@ fn uncommitted_files(root: &Path) -> Vec<String> {
         return Vec::new();
     }
     // `git status` paths are relative to the repository's top folder, which can be above `root`
-    let prefix = Command::new("git")
+    let prefix = crate::analysis::pipeline::process::std_command("git")
         .arg("-C")
         .arg(root)
         .args(["rev-parse", "--show-prefix"])
@@ -325,6 +345,11 @@ mod tests {
         assert_eq!(relative_to_root(root, "src/lib.rs", Some(Path::new("/work/app"))).as_deref(), Some("src/lib.rs"));
         assert_eq!(relative_to_root(root, "src/lib.rs", None), None);
         assert_eq!(relative_to_root(root, "/work/app", None), None);
+    }
+
+    #[test]
+    fn claude_folder_names_replace_punctuation() {
+        assert_eq!(claude_folder_name(Path::new("/Users/me/my.app_x")), "-Users-me-my-app-x");
     }
 
     #[test]
