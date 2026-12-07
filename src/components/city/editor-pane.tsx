@@ -609,3 +609,110 @@ export function NewFileButton() {
     </button>
   )
 }
+
+function FileRowDropdownItems({
+  path,
+  isFile,
+  isHidden,
+  onToggleVisibility,
+}: {
+  path: string
+  isFile: boolean
+  isHidden: boolean
+  onToggleVisibility: () => void
+}) {
+  const { editable } = useFileCapabilities()
+  const requestDialog = useEditorStore((s) => s.requestDialog)
+  const open = useEditorStore((s) => s.open)
+  const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
+
+  return (
+    <>
+      {isFile && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => open(path)}>
+          Open
+        </DropdownMenu.Item>
+      )}
+      <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
+        New file{folder ? " here" : ""}…
+      </DropdownMenu.Item>
+      {isFile && (
+        <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
+          Rename…
+        </DropdownMenu.Item>
+      )}
+      <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+      <DropdownMenu.Item className={menuItem} onSelect={onToggleVisibility}>
+        {isHidden ? "Show in city" : "Hide from city"}
+      </DropdownMenu.Item>
+      <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
+        Copy path
+      </DropdownMenu.Item>
+      {isFile && (
+        <>
+          <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+          <DropdownMenu.Item
+            className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")}
+            disabled={!editable}
+            onSelect={() => requestDialog({ kind: "delete", path })}
+          >
+            Move to Trash…
+          </DropdownMenu.Item>
+        </>
+      )}
+    </>
+  )
+}
+
+/** Three-dots row menu for files and folders in the sidebar tree. */
+export function FileRowActionsMenu({
+  path,
+  name,
+  isFile,
+  isHidden,
+  onToggleVisibility,
+}: {
+  path: string
+  name: string
+  isFile: boolean
+  isHidden: boolean
+  onToggleVisibility: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          title={`Actions for ${name}`}
+          aria-label={`Actions for ${name}`}
+          className={cn(
+            "ml-1 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100",
+            open || isHidden ? "opacity-100" : "opacity-0"
+          )}
+        >
+          <AppIcon icon={MoreIcon} className="size-3.5" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={4}
+          onClick={(e) => e.stopPropagation()}
+          className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+        >
+          {open && (
+            <FileRowDropdownItems
+              path={path}
+              isFile={isFile}
+              isHidden={isHidden}
+              onToggleVisibility={onToggleVisibility}
+            />
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}

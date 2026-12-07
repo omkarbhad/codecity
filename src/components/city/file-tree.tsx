@@ -1,10 +1,10 @@
 "use client"
 
 import { useMemo, useState, useEffect, useCallback, memo, useRef } from "react"
-import { ChevronDownIcon, ChevronRightIcon, FileSearchIcon, EyeIcon, EyeOffIcon } from "@/components/ui/icons"
+import { ChevronDownIcon, ChevronRightIcon, FileSearchIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { FileIcon } from "./file-icons"
-import { FileContextMenu } from "./editor-pane"
+import { FileContextMenu, FileRowActionsMenu } from "./editor-pane"
 import { useEditorStore } from "./use-editor-store"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
 import { useSettings } from "@/lib/settings"
@@ -273,18 +273,13 @@ const TreeNodeItem = memo(function TreeNodeItem({
           className={`mr-1.5 ${isHidden ? "opacity-30" : ""}`}
         />
         <span className={`flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            togglePathVisibility(node.path)
-          }}
-          className={`ml-1 flex size-5 shrink-0 items-center justify-center text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ${isPathHidden ? "opacity-100" : "opacity-0"}`}
-          title={isPathHidden ? "Show in city" : "Hide from city"}
-          aria-label={isPathHidden ? `Show ${node.name}` : `Hide ${node.name}`}
-        >
-          <AppIcon icon={isPathHidden ? EyeOffIcon : EyeIcon} className="size-3.5" />
-        </button>
+        <FileRowActionsMenu
+          path={node.path}
+          name={node.name}
+          isFile
+          isHidden={isPathHidden}
+          onToggleVisibility={() => togglePathVisibility(node.path)}
+        />
       </div>
       </FileContextMenu>
     )
@@ -334,18 +329,13 @@ const TreeNodeItem = memo(function TreeNodeItem({
             {node.fileCount}
           </span>
         )}
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            togglePathVisibility(node.path)
-          }}
-          className={`flex size-5 shrink-0 items-center justify-center text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ${isPathHidden ? "opacity-100" : "opacity-0"}`}
-          title={isPathHidden ? "Show in city" : "Hide from city"}
-          aria-label={isPathHidden ? `Show ${node.name}` : `Hide ${node.name}`}
-        >
-          <AppIcon icon={isPathHidden ? EyeOffIcon : EyeIcon} className="size-3.5" />
-        </button>
+        <FileRowActionsMenu
+          path={node.path}
+          name={node.name}
+          isFile={false}
+          isHidden={isPathHidden}
+          onToggleVisibility={() => togglePathVisibility(node.path)}
+        />
       </div>
       </FileContextMenu>
       {isExpanded &&

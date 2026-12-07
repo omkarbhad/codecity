@@ -43,7 +43,7 @@ import { SecuritySidebar } from "./security-sidebar"
 import { HelpDialog } from "./help-dialog"
 import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
-import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
+import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
 import { LogoMark } from "@/components/logo"
 import {
@@ -545,7 +545,6 @@ export function ProjectShell({
           >
             <AppIcon icon={SearchIcon} />
           </button>
-          <NewFileButton />
         </div>
 
         <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />

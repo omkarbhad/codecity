@@ -150,9 +150,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
     <div className="flex h-full flex-col overflow-hidden bg-transparent">
       {/* Header */}
       <div className="flex shrink-0 items-start gap-2.5 border-b border-(--border-pixel) px-3.5 py-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-(--border-pixel) bg-(--bg-card)">
-          <FileIcon name={fileName} />
-        </span>
+        <FileIcon name={fileName} className="mt-0.5 !size-7 shrink-0" />
         <div className="min-w-0 flex-1">
           <button
             type="button"

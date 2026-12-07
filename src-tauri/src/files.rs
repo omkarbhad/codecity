@@ -821,6 +821,91 @@ pub fn find_project_icon(root: &Path) -> Option<String> {
         }
     }
 
+    // Tier 3: shallow breadth-first scan for monorepos (e.g. apps/viewer/public/favicon.svg,
+    // app/src-tauri/icons/icon.png, docs/public/favicon.ico).
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        ".next",
+        ".turbo",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "vendor",
+        ".pytest_cache",
+        "coverage",
+    ];
+    let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0usize)]);
+    let mut best: Option<(u8, usize, String)> = None; // (priority, depth, relative_path)
+    let mut visited_dirs = 0usize;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth > 4 || visited_dirs > 400 {
+            break;
+        }
+        visited_dirs += 1;
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else { continue };
+            let lower = name_str.to_ascii_lowercase();
+            let full = entry.path();
+            if ft.is_dir() {
+                if depth < 4 && !lower.starts_with('.') && !SKIP_DIRS.contains(&lower.as_str()) {
+                    queue.push_back((full, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() || project_icon_mime(&full).is_none() {
+                continue;
+            }
+            // Skip template / wide banner / dark-only variants when better icons exist
+            if lower.contains("template") || lower.contains("banner") || lower.contains("wordmark") {
+                continue;
+            }
+            let prio = if matches!(
+                lower.as_str(),
+                "favicon.svg" | "favicon.png" | "icon.png" | "icon.svg" | "app-icon.png" | "app-icon.svg" | "128x128.png"
+            ) {
+                0
+            } else if matches!(lower.as_str(), "favicon.ico" | "apple-touch-icon.png" | "logo.svg" | "logo.png") {
+                1
+            } else if lower.contains("favicon") || lower.contains("logo") || lower.starts_with("icon_") || lower.starts_with("icon-") {
+                2
+            } else {
+                continue;
+            };
+            let Ok(rel) = full.strip_prefix(root) else { continue };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let is_better = match &best {
+                None => true,
+                Some((bp, bd, _)) => (prio, depth) < (*bp, *bd),
+            };
+            if is_better {
+                best = Some((prio, depth, rel_str));
+                if prio == 0 && depth <= 2 {
+                    break;
+                }
+            }
+        }
+        if matches!(best, Some((0, d, _)) if d <= 2) {
+            break;
+        }
+    }
+
+    if let Some((_, _, rel)) = best {
+        if let Some(uri) = read_icon_data_uri(root, &rel) {
+            return Some(uri);
+        }
+    }
+
     None
 }
 
