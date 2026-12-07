@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AgentInterface,
+  ThemeProvider,
   openAIAdapter,
   openAIMessageFormat,
   type ChatLLM,
   type ChatStorage,
   type Thread,
 } from "@openuidev/react-ui"
+import { useResolvedTheme } from "@/lib/settings"
+import { codecityDark, codecityLight } from "@/lib/openui-theme"
 import { BuiltinActionType, type ActionEvent } from "@openuidev/react-lang"
 import { listen } from "@tauri-apps/api/event"
 import { open as openExternal } from "@tauri-apps/plugin-shell"
@@ -345,8 +348,15 @@ export function AssistantPanel({
 
   const configured = status?.configured ?? false
   const desktop = isTauri()
+  const resolvedTheme = useResolvedTheme()
 
   return (
+    <ThemeProvider
+      mode={resolvedTheme}
+      lightTheme={codecityLight}
+      darkTheme={codecityDark}
+      cssSelector=".cc-openui-shell"
+    >
     <div className="cc-openui-shell flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       {/* Compact native header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
@@ -543,5 +553,6 @@ export function AssistantPanel({
         </div>
       )}
     </div>
+    </ThemeProvider>
   )
 }
