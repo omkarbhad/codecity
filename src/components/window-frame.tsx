@@ -4,6 +4,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { ChevronLeftIcon, ChevronRightIcon, MoonIcon, SunIcon } from "@/components/ui/icons"
 import { SidebarProvider, SidebarTrigger } from "@codecity/ui/components/sidebar"
+import { cn } from "@codecity/ui/lib/utils"
 import { AppIcon } from "@/components/ui/app-icon"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
@@ -68,14 +69,14 @@ export function WindowFrame({ children }: { children: ReactNode }) {
 }
 
 /** Light/dark switch for the top bars (Settings also offers "System"). */
-export function ThemeToggle() {
+export function ThemeToggle({ className }: { className?: string } = {}) {
   const theme = useResolvedTheme()
   const setAppearance = useSettings((s) => s.setAppearance)
   const next = theme === "dark" ? "light" : "dark"
   return (
     <button
       type="button"
-      className={shellIconButton}
+      className={cn(shellIconButton, className)}
       title={`Switch to ${next} mode`}
       aria-label={`Switch to ${next} mode`}
       onClick={() => setAppearance(next)}

@@ -23,7 +23,9 @@ import {
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
+import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 import { library } from "@/lib/openui"
 import { codecityDark, codecityLight } from "@/lib/openui-theme"
 import { useResolvedTheme } from "@/lib/settings"
@@ -165,9 +167,11 @@ async function openSafeUrl(url: string) {
 }
 
 function guessPresetId(status: OpenUiStatus | null): string {
-  if (!status || status.provider === "demo") return "demo"
+  if (!status || !status.configured) return "hermes"
+  if (status.provider === "demo") return "demo"
   if (status.provider === "gateway") return "gateway"
   const u = status.baseUrl.toLowerCase()
+  if (u.includes(":8642")) return "hermes"
   if (u.includes("generativelanguage.googleapis.com")) return "gemini"
   return "qwen-local"
 }
@@ -190,12 +194,13 @@ export function AssistantPanel({
   onRunSecurityScan,
 }: AssistantPanelProps) {
   const [status, setStatus] = useState<OpenUiStatus | null>(null)
-  const [selectedModel, setSelectedModel] = useState("qwen2.5-coder")
+  const [selectedModel, setSelectedModel] = useState("hermes-agent")
   const [configOpen, setConfigOpen] = useState(false)
-  const [presetId, setPresetId] = useState("qwen-local")
-  const [baseUrlInput, setBaseUrlInput] = useState("http://127.0.0.1:8080/v1")
-  const [modelInput, setModelInput] = useState("qwen2.5-coder")
+  const [presetId, setPresetId] = useState("hermes")
+  const [baseUrlInput, setBaseUrlInput] = useState("http://127.0.0.1:8642/v1")
+  const [modelInput, setModelInput] = useState("hermes-agent")
   const [apiKeyInput, setApiKeyInput] = useState("")
+  const [showOptionalToken, setShowOptionalToken] = useState(false)
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([])
   const [discovering, setDiscovering] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -226,6 +231,7 @@ export function AssistantPanel({
     setPresetId(preset.id)
     setConfigError(null)
     setDiscoveredModels([])
+    setShowOptionalToken(false)
     if (preset.baseUrl) setBaseUrlInput(preset.baseUrl)
     if (preset.model) setModelInput(preset.model)
   }, [])
@@ -593,28 +599,42 @@ export function AssistantPanel({
             )}
           </div>
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-medium text-(--cream-dark)">
-                API Key {activePreset.needsKey ? "" : "(optional)"}
-              </label>
-              {status?.hasDirectKey && (
-                <span className="rounded bg-(--sev-ok)/15 px-1.5 py-px font-mono text-[10px] text-(--sev-ok)">
-                  SAVED
-                </span>
-              )}
+          {activePreset.needsKey || showOptionalToken ? (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-(--cream-dark)">
+                  {activePreset.needsKey ? "API Key" : "Auth token (optional)"}
+                </label>
+                {activePreset.needsKey && status?.hasDirectKey && (
+                  <Chip variant="caption" color="lime" className="py-0 text-[10px]">
+                    Saved
+                  </Chip>
+                )}
+              </div>
+              <input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder={
+                  activePreset.needsKey && status?.hasDirectKey
+                    ? "Saved in keychain (paste to replace)…"
+                    : activePreset.keyPlaceholder
+                }
+                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleSaveConfig()
+                }}
+              />
             </div>
-            <input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder={status?.hasDirectKey ? "Saved in keychain (paste to replace)…" : activePreset.keyPlaceholder}
-              className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void handleSaveConfig()
-              }}
-            />
-          </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowOptionalToken(true)}
+              className="text-[11px] text-(--muted) underline-offset-2 hover:text-(--cream) hover:underline"
+            >
+              + Add auth token (optional)
+            </button>
+          )}
         </>
       ) : (
         <>
@@ -653,23 +673,26 @@ export function AssistantPanel({
       {configError && <p className="text-[11px] text-(--sev-high)">{configError}</p>}
 
       <div className="flex items-center gap-1.5">
-        <button
+        <BuiButton
           type="button"
+          variant="primary"
+          size="small"
           disabled={saving}
           onClick={() => void handleSaveConfig()}
-          className="h-8 flex-1 rounded-md bg-primary text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="flex-1"
         >
           {saving ? "Saving…" : "Connect & Use"}
-        </button>
-        {(status?.hasDirectKey || status?.hasGatewayKey) && (
-          <button
+        </BuiButton>
+        {activePreset.needsKey && (status?.hasDirectKey || status?.hasGatewayKey) && (
+          <BuiButton
             type="button"
+            variant="secondary"
+            size="small"
             disabled={saving}
             onClick={() => void handleClearKeys()}
-            className="h-8 rounded-md border border-(--border-light) px-2.5 text-[11.5px] text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
           >
             Clear key
-          </button>
+          </BuiButton>
         )}
       </div>
     </div>

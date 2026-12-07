@@ -662,7 +662,7 @@ export function ProjectShell({
           >
             <AppIcon icon={CircleHelpIcon} />
           </button>
-          <ThemeToggle />
+          <ThemeToggle className="rounded-full" />
         </div>
       </header>
 
