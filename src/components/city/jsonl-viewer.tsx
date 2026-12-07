@@ -12,6 +12,11 @@ import {
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { cn } from "@codecity/ui/lib/utils"
+import { Counter } from "@/components/base/badges/counter"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { JsonViewer } from "./json-viewer"
 
 const PAGE_SIZE = 200
@@ -225,24 +230,22 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
       {/* Toolbar */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep) px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="cc-seg" role="group" aria-label="JSONL layout">
-            <button
-              type="button"
-              aria-pressed={mode === "split"}
-              onClick={() => setMode("split")}
-              className="cc-seg-btn h-5 px-2 text-[11.5px]"
-            >
+          <SegmentedControl
+            aria-label="JSONL layout"
+            variant="solid"
+            selectedKeys={new Set([mode])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (first === "split" || first === "table") setMode(first)
+            }}
+          >
+            <SegmentedControlItem id="split" className="h-6 px-2.5 text-[11.5px]">
               Records
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "table"}
-              onClick={() => setMode("table")}
-              className="cc-seg-btn h-5 px-2 text-[11.5px]"
-            >
+            </SegmentedControlItem>
+            <SegmentedControlItem id="table" className="h-6 px-2.5 text-[11.5px]">
               Table
-            </button>
-          </div>
+            </SegmentedControlItem>
+          </SegmentedControl>
 
           <div className="relative w-[190px] max-w-[35vw]">
             <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-(--muted)" />
@@ -266,11 +269,11 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
             )}
           </div>
 
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--muted)">
+          <Counter color="neutral" className="shrink-0">
             {filtered.length === parsed.records.length
               ? `${parsed.records.length.toLocaleString()} records`
               : `${filtered.length.toLocaleString()} / ${parsed.records.length.toLocaleString()}`}
-          </span>
+          </Counter>
 
           {parsed.errorCount > 0 && (
             <button

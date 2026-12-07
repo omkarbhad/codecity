@@ -12,6 +12,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@codecity/ui/components/button"
 import { Input } from "@codecity/ui/components/input"
 import { AppIcon } from "@/components/ui/app-icon"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
@@ -325,14 +329,27 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         ))}
 
         {hasPreview && (
-          <div className="cc-seg" role="group" aria-label="File view mode">
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => { setPreview(true); setView(null) }}>
+          <SegmentedControl
+            aria-label="File view mode"
+            variant="solid"
+            selectedKeys={new Set([preview ? "preview" : "source"])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (first === "preview") {
+                setPreview(true)
+                setView(null)
+              } else if (first === "source") {
+                setPreview(false)
+              }
+            }}
+          >
+            <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
               {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
-            </button>
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
+            </SegmentedControlItem>
+            <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
               {kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
-            </button>
-          </div>
+            </SegmentedControlItem>
+          </SegmentedControl>
         )}
 
         <DropdownMenu.Root>
