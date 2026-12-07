@@ -527,6 +527,7 @@ impl AnalysisParser {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn analyze_tree(
         &self,
         path: &str,
@@ -603,6 +604,7 @@ impl AnalysisParser {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_tree(
         &self,
         node: &Node,
@@ -2536,14 +2538,14 @@ fn extract_zon_dependencies(
     // Walk the tree looking for assignment_expression where LHS is `.dependencies`.
     let mut stack = vec![*root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "assignment_expression" {
-            if assignment_lhs_field_name(&node, src) == Some("dependencies") {
-                if let Some(rhs) = assignment_rhs_struct(&node) {
-                    extract_each_dep(&rhs, src, anchor_dir, out);
-                }
-                // Don't recurse further into this branch
-                continue;
+        if node.kind() == "assignment_expression"
+            && assignment_lhs_field_name(&node, src) == Some("dependencies")
+        {
+            if let Some(rhs) = assignment_rhs_struct(&node) {
+                extract_each_dep(&rhs, src, anchor_dir, out);
             }
+            // Don't recurse further into this branch
+            continue;
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -2667,12 +2669,8 @@ fn assignment_rhs_string(node: &Node, src: &str) -> Option<String> {
 
 fn first_child_of_kind<'a>(node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == kind {
-            return Some(child);
-        }
-    }
-    None
+    let found = node.children(&mut cursor).find(|&child| child.kind() == kind);
+    found
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -2684,7 +2682,6 @@ fn first_child_of_kind<'a>(node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
 // to extract a bare identifier.
 // ────────────────────────────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn walk_calls_generic(
     node: &Node,

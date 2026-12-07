@@ -46,6 +46,15 @@ function ProjectContent() {
   const loadedIdRef = useRef<string | null>(null)
 
   useEffect(() => {
+    return () => {
+      if (refreshPollRef.current) {
+        clearInterval(refreshPollRef.current)
+        refreshPollRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
     if (id && id === loadedIdRef.current) return
     loadedIdRef.current = null
     let cancelled = false

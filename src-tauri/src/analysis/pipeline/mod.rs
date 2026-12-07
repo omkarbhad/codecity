@@ -176,9 +176,6 @@ fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
                 let Ok(file_type) = child.file_type() else { continue };
 
                 if file_type.is_dir() {
-                    if should_skip_dir(name) {
-                        continue;
-                    }
                     if path
                         .strip_prefix(base_dir)
                         .is_ok_and(|relative| !relative.as_os_str().is_empty())
@@ -189,7 +186,10 @@ fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
                             parsed: false,
                         });
                     }
-                    visit(base_dir, &path, entries);
+                    // Heavy build/vendor folders stay visible in Explorer and expand lazily on click.
+                    if !should_skip_dir(name) {
+                        visit(base_dir, &path, entries);
+                    }
                 } else if file_type.is_file() {
                     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
                     let parsed = (is_supported_extension(ext) || is_supported_filename(name))
@@ -535,7 +535,10 @@ fn git_command(token: Option<&str>) -> tokio::process::Command {
 /// Git's stderr with any trace of the token removed, safe to show or store.
 fn redact_token(text: &str, token: Option<&str>) -> String {
     match token {
-        Some(token) if !token.is_empty() => text.replace(token, "***"),
+        Some(token) if !token.is_empty() => {
+            let basic = base64_encode(format!("x-access-token:{token}").as_bytes());
+            text.replace(token, "***").replace(&basic, "***")
+        }
         _ => text.to_string(),
     }
 }

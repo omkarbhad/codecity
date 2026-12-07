@@ -300,8 +300,8 @@ impl CodecityMcp {
 
 #[tool_handler]
 impl ServerHandler for CodecityMcp {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
         // Identify ourselves as `codecity-mcp` rather than rmcp's default
