@@ -90,7 +90,7 @@
   --r:    10px;
   --r-lg: 16px;
   --r-pill: 999px;
-  --ground-lit: radial-gradient(70% 420px at 18% 0%, color-mix(in srgb, var(--cream) 8%, transparent), transparent);
+  --ground-lit: none;
   --ease: cubic-bezier(.2, .8, .2, 1);
 
   --br:        1px solid var(--border-pixel);
@@ -246,7 +246,15 @@
   100% { transform: translateX(400%); }
 }
 
-.animate-fade-in        { animation: fade-in 0.5s ease-out both; }
+@keyframes cc-pop-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.animate-fade-in        { animation: fade-in 0.25s ease-out both; }
+.cc-fade-fast           { animation: fade-in 90ms ease-out both; }
+.cc-overlay-in          { animation: fade-in 120ms ease-out both; }
+.cc-pop-in              { animation: cc-pop-in 130ms var(--ease) both; }
 
 /* A sidebar section or panel list sliding in after you pick it from a list. */
 @keyframes drill-in {
@@ -401,7 +409,7 @@
   --sev-ok:       #16a34a;
 
   --shadow-lg:    0 12px 36px rgba(16, 16, 24, 0.12), 0 2px 6px rgba(16, 16, 24, 0.06);
-  --ground-lit: radial-gradient(70% 420px at 18% 0%, color-mix(in srgb, #ffffff 70%, transparent), transparent);
+  --ground-lit: none;
 
   --color-background: #ffffff;
   --color-foreground: #2a2a2e;

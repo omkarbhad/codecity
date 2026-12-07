@@ -3,15 +3,8 @@ import localFont from "next/font/local"
 import "@codecity/ui/styles/globals.css"
 import { Providers } from "./providers"
 
-// Same type as Ghostly: Instrument Sans for the interface, DM Mono for code.
-// Self-hosted locally so desktop builds work offline without fetching Google Fonts.
-const instrumentSans = localFont({
-  src: "./fonts/instrument-sans-latin-wght-normal.woff2",
-  weight: "400 700",
-  variable: "--font-ui",
-  display: "swap",
-})
-
+// UI uses native system fonts (SF Pro Text / Segoe UI); DM Mono is self-hosted
+// as the monospace fallback so desktop builds stay 100% offline.
 const dmMono = localFont({
   src: [
     { path: "./fonts/dm-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
@@ -32,7 +25,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" suppressHydrationWarning className={`dark ${instrumentSans.variable} ${dmMono.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`dark ${dmMono.variable}`}>
       <head>
         {/* Apply the saved colour scheme before first paint (no dark→light flash). */}
         <script
