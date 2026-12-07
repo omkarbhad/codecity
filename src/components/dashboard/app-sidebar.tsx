@@ -292,7 +292,7 @@ export function AppSidebar({
                     className="group h-[30px] rounded-[6px] text-[13px] text-[var(--cream-dark)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)]"
                   >
                     <Link href={`/project?id=${encodeURIComponent(project.id)}`}>
-                      <ProjectIcon name={repo} className="size-4 shrink-0" />
+                      <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-4 shrink-0" />
                       <span className="truncate">
                         {owner && <span className="text-[var(--muted)]">{owner}/</span>}
                         <span className="text-[var(--cream)]">{repo}</span>

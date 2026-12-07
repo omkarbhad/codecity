@@ -558,7 +558,7 @@ export function ProjectShell({
               title="Switch project"
               className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
             >
-              <ProjectIcon name={projectName} className="size-[18px]" />
+              <ProjectIcon name={projectName} repoUrl={repoUrl} className="size-[18px]" />
               <span className="max-w-[150px] truncate">{projectName}</span>
               <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
             </button>
@@ -594,7 +594,7 @@ export function ProjectShell({
                         }}
                         className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
                       >
-                        <ProjectIcon name={label} className="size-4 shrink-0" />
+                        <ProjectIcon name={label} repoUrl={p.repoUrl} className="size-4 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{label}</span>
                         {isCurrent && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0 text-primary" />}
                       </DropdownMenu.Item>

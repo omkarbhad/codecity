@@ -1,6 +1,11 @@
-import { cn } from "@codecity/ui/lib/utils"
+"use client"
 
-// Deterministic BoardUI-harmonized tint pairs (light + dark) for per-project icons.
+import { useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { cn } from "@codecity/ui/lib/utils"
+import { findProjectIcon, isTauri } from "@/lib/tauri"
+
+// Deterministic BoardUI-harmonized tint pairs (light + dark) for fallback per-project monograms.
 const PALETTES = [
   "bg-blue-500/15 text-blue-600 ring-blue-500/20 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-400/25",
   "bg-emerald-500/15 text-emerald-700 ring-emerald-500/20 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-400/25",
@@ -29,11 +34,44 @@ function getInitial(name: string): string {
 
 export function ProjectIcon({
   name,
+  repoUrl,
   className,
 }: {
   name: string
+  /** Optional local path or GitHub repo URL used to auto-discover the repo's logo/favicon. */
+  repoUrl?: string
   className?: string
 }) {
+  const [imgFailed, setImgFailed] = useState(false)
+  const { data: iconUri } = useQuery({
+    queryKey: ["project-icon", repoUrl ?? ""],
+    enabled: Boolean(repoUrl) && isTauri(),
+    queryFn: () => findProjectIcon(repoUrl!),
+    staleTime: Infinity,
+    gcTime: 1000 * 60 * 30,
+  })
+
+  if (iconUri && !imgFailed) {
+    return (
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-(--bg-card) ring-1 ring-inset ring-(--border-pixel) select-none",
+          className
+        )}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={iconUri}
+          alt=""
+          draggable={false}
+          onError={() => setImgFailed(true)}
+          className="size-full object-contain"
+        />
+      </span>
+    )
+  }
+
   const palette = PALETTES[hashName(name.toLowerCase()) % PALETTES.length]
   const letter = getInitial(name)
 
