@@ -195,6 +195,33 @@ function useSnapshot(projectId: string, enabled: boolean) {
   return { snapshot, loading }
 }
 
+function useNearViewport(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(false)
+
+  useEffect(() => {
+    if (!enabled || near) return
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: "200px 0px" }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [enabled, near])
+
+  return { ref, near }
+}
+
 function ProjectCard({
   project,
   isQueued,
@@ -214,9 +241,13 @@ function ProjectCard({
   queryClient: ReturnType<typeof useQueryClient>
   view: "grid" | "list"
 }) {
+  // Avoid streaming huge (>15k-file) snapshots over IPC just for a 270px grid thumbnail.
+  const isMegaCity = (project.fileCount ?? 0) > 15_000
+  const wantsPreview = project.status === "COMPLETED" && view === "grid" && !isMegaCity
+  const { ref: cardRef, near } = useNearViewport(wantsPreview)
   const { snapshot, loading: snapshotLoading } = useSnapshot(
     project.id,
-    project.status === "COMPLETED" && view === "grid"
+    wantsPreview && near
   )
   const isProcessing = project.status === "PROCESSING" || project.status === "PENDING"
   const isCompleted = project.status === "COMPLETED"
@@ -297,7 +328,7 @@ function ProjectCard({
   // Grid card: the picture of the city, its name, one line of facts. A finished
   // city opens when the card is clicked; the other actions show on hover.
   return (
-    <div className={`group/card relative flex flex-col gap-2.5 ${isQueued ? "opacity-70" : ""}`}>
+    <div ref={cardRef} className={`group/card relative flex flex-col gap-2.5 ${isQueued ? "opacity-70" : ""}`}>
       {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 z-10 rounded-[16px]" />}
 
       <div
@@ -315,8 +346,18 @@ function ProjectCard({
           </div>
         )}
         {isCompleted && !snapshot && (
-          <div className="absolute inset-0 flex items-center justify-center text-[12px] text-(--muted)">
-            {snapshotLoading ? <AppIcon icon={LoaderCircleIcon} className="size-4 animate-spin" /> : "No preview"}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-4 text-center text-[12px] text-(--muted)">
+            {isMegaCity ? (
+              <>
+                <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-8 rounded-[8px]" />
+                <span className="font-medium text-(--cream-dark)">{formatNumber(project.fileCount ?? 0)} files</span>
+                <span className="text-[11px] text-(--muted)">Large city · preview skipped</span>
+              </>
+            ) : snapshotLoading ? (
+              <AppIcon icon={LoaderCircleIcon} className="size-4 animate-spin" />
+            ) : (
+              "No preview"
+            )}
           </div>
         )}
 
