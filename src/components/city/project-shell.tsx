@@ -3,6 +3,8 @@
 import { useRef, useEffect, useMemo, useState, useCallback, type ReactNode } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { useQuery } from "@tanstack/react-query"
 import { DropdownMenu } from "radix-ui"
 import {
   CheckIcon,
@@ -27,12 +29,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/c
 import { cn } from "@codecity/ui/lib/utils"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import type { SecurityScanResult } from "@/lib/tauri"
-import { startSecurityScan, isTauri } from "@/lib/tauri"
+import { startSecurityScan, isTauri, getProjects } from "@/lib/tauri"
+import { normalizeProjectRecord } from "@/lib/projects"
 import { pollSecurityScan } from "@/lib/security"
 import { isTypingTarget } from "@/lib/keyboard"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
+import { useEditorStore } from "./use-editor-store"
 import { FileTree } from "./file-tree"
 import { SidePanel } from "./side-panel"
 import { SecuritySidebar } from "./security-sidebar"
@@ -41,8 +45,7 @@ import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
-import { Counter } from "@/components/base/badges/counter"
-import { Kbd } from "@/components/base/kbd/kbd"
+import { LogoMark } from "@/components/logo"
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -312,9 +315,12 @@ export function ProjectShell({
   children,
 }: ProjectShellProps) {
   useEditorBridge(onFilesChanged)
+  const router = useRouter()
   const reserveLights = useReserveTrafficLights()
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+  const [firstSearchMatch, setFirstSearchMatch] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [primaryWidth, setPrimaryWidth] = useState(250)
@@ -324,7 +330,23 @@ export function ProjectShell({
   const [assistantWidth, setAssistantWidth] = useState(400)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const selectedFile = useCityStore((s) => s.selectedFile)
+  const selectFile = useCityStore((s) => s.selectFile)
   const setStoreSearch = useCityStore((s) => s.setSearch)
+  const activeTab = useEditorStore((s) => s.active)
+  const activateTab = useEditorStore((s) => s.activate)
+  const openTab = useEditorStore((s) => s.open)
+
+  const { data: recentProjects = [] } = useQuery({
+    queryKey: ["project-switcher-list"],
+    queryFn: async () => {
+      const raw = await getProjects()
+      return raw
+        .map((r) => normalizeProjectRecord(r as unknown as Record<string, unknown>))
+        .filter((p) => p.status === "COMPLETED")
+        .slice(0, 12)
+    },
+    staleTime: 30_000,
+  })
 
   // Security scan state
   const [securityOpen, setSecurityOpen] = useState(false)
@@ -384,14 +406,6 @@ export function ProjectShell({
     if (selectedFile) setSecurityOpen(false)
   }, [selectedFile])
 
-  const openSearch = useCallback(() => {
-    setSidebarOpen(true)
-    window.setTimeout(() => {
-      searchInputRef.current?.focus()
-      searchInputRef.current?.select()
-    }, 40)
-  }, [])
-
   const updateSearch = useCallback(
     (q: string) => {
       setSearchQuery(q)
@@ -399,6 +413,28 @@ export function ProjectShell({
     },
     [setStoreSearch]
   )
+
+  const openSearch = useCallback(() => {
+    setSidebarOpen(true)
+    setSearchOpen(true)
+    window.setTimeout(() => {
+      searchInputRef.current?.focus()
+      searchInputRef.current?.select()
+    }, 40)
+  }, [])
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false)
+    updateSearch("")
+  }, [updateSearch])
+
+  const toggleSearch = useCallback(() => {
+    if (searchOpen && sidebarOpen) {
+      closeSearch()
+    } else {
+      openSearch()
+    }
+  }, [searchOpen, sidebarOpen, closeSearch, openSearch])
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -461,13 +497,6 @@ export function ProjectShell({
     return () => window.removeEventListener("resize", onResize)
   }, [sidebarOpen, primaryWidth, rightOpen, secondaryWidth])
 
-  const totalExplorerFiles = useMemo(() => {
-    if (explorerSnapshot.sourceTree && explorerSnapshot.sourceTree.length > 0) {
-      return explorerSnapshot.sourceTree.filter((e) => e.isFile).length
-    }
-    return explorerSnapshot.files.length
-  }, [explorerSnapshot])
-
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
       <FileDialogs />
@@ -505,25 +534,87 @@ export function ProjectShell({
           <FrameNav />
           <button
             type="button"
-            className={shellIconButton}
-            title="Search files (/)"
-            aria-label="Search files"
-            onClick={openSearch}
+            className={cn(
+              shellIconButton,
+              "aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
+            )}
+            title={searchOpen ? "Close search (Esc)" : "Search files & symbols (/)"}
+            aria-label={searchOpen ? "Close search" : "Search files"}
+            aria-pressed={searchOpen}
+            onClick={toggleSearch}
           >
             <AppIcon icon={SearchIcon} />
           </button>
+          <NewFileButton />
         </div>
 
         <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
 
-        <Link
-          href="/dashboard"
-          title="All projects"
-          className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[12.5px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-        >
-          <ProjectIcon name={projectName} className="size-[18px]" />
-          <span className="max-w-[140px] truncate">{projectName}</span>
-        </Link>
+        {/* Project switcher dropdown — never unexpectedly exits to main menu */}
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              title="Switch project"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
+            >
+              <ProjectIcon name={projectName} className="size-[18px]" />
+              <span className="max-w-[150px] truncate">{projectName}</span>
+              <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="start"
+              sideOffset={6}
+              className="z-50 min-w-[210px] max-w-[280px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+            >
+              {activeTab !== null && (
+                <>
+                  <DropdownMenu.Item
+                    onSelect={() => activateTab(null)}
+                    className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
+                  >
+                    <LogoMark className="size-4 rounded-[4px]" />
+                    <span>Show 3D City</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+                </>
+              )}
+              {recentProjects.length > 0 && (
+                <div className="max-h-[240px] overflow-y-auto scroll-thin">
+                  {recentProjects.map((p) => {
+                    const label = p.name.includes("/") ? p.name.split("/").pop() ?? p.name : p.name
+                    const isCurrent = p.id === projectId
+                    return (
+                      <DropdownMenu.Item
+                        key={p.id}
+                        onSelect={() => {
+                          if (!isCurrent) router.push(`/project?id=${encodeURIComponent(p.id)}`)
+                        }}
+                        className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                      >
+                        <ProjectIcon name={label} className="size-4 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                        {isCurrent && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0 text-primary" />}
+                      </DropdownMenu.Item>
+                    )
+                  })}
+                </div>
+              )}
+              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+              <DropdownMenu.Item asChild>
+                <Link
+                  href="/dashboard"
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--muted) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                >
+                  <AppIcon icon={LayoutGridIcon} className="size-3.5" />
+                  <span>All cities</span>
+                </Link>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
 
         {/* Pill tab strip directly inside the unified titlebar */}
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">
@@ -583,57 +674,53 @@ export function ProjectShell({
               style={{ width: primaryWidth }}
               className="flex shrink-0 flex-col gap-2 overflow-hidden"
             >
-              {/* Top left capsule: Explorer */}
+              {/* Top left capsule: Clean file tree (search revealed only when toggled) */}
               <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
-                {/* Compact Explorer header + search */}
-                <div className="flex h-10 shrink-0 items-center justify-between px-3.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[12px] font-medium text-(--cream)">Explorer</span>
-                    <Counter color="neutral">{totalExplorerFiles.toLocaleString()}</Counter>
-                  </div>
-                  <NewFileButton />
-                </div>
-
-                <div className="shrink-0 px-2.5 pb-2">
-                  <div className="group relative">
-                    <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) transition-colors group-focus-within:text-(--cream)" />
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => updateSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && searchQuery) {
-                          e.stopPropagation()
-                          updateSearch("")
-                        }
-                      }}
-                      placeholder="Filter files…"
-                      aria-label="Filter files"
-                      className="h-7 w-full rounded-[10px] border border-(--border-pixel) bg-(--bg-card)/80 pl-7 pr-7 text-[12px] text-(--cream) outline-none transition-colors placeholder:text-(--muted) focus:border-(--border-light) focus:bg-(--bg-card) [&::-webkit-search-cancel-button]:hidden"
-                    />
-                    {searchQuery ? (
+                {searchOpen && (
+                  <div className="shrink-0 border-b border-(--border-pixel) p-2">
+                    <div className="group relative">
+                      <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) transition-colors group-focus-within:text-(--cream)" />
+                      <input
+                        ref={searchInputRef}
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => updateSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.stopPropagation()
+                            closeSearch()
+                          } else if (e.key === "Enter" && firstSearchMatch) {
+                            e.preventDefault()
+                            const idx = snapshot.files.findIndex((f) => f.path === firstSearchMatch)
+                            selectFile(firstSearchMatch, idx >= 0 ? idx : undefined)
+                            openTab(firstSearchMatch)
+                          }
+                        }}
+                        placeholder="Search files & symbols…"
+                        aria-label="Search files and symbols"
+                        className="h-8 w-full rounded-lg border border-(--border-light) bg-(--bg-card) pl-8 pr-7 text-[12px] text-(--cream) outline-none transition-colors placeholder:text-(--muted) focus:border-primary [&::-webkit-search-cancel-button]:hidden"
+                      />
                       <button
                         type="button"
-                        onClick={() => updateSearch("")}
-                        aria-label="Clear filter"
-                        className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-(--muted) hover:text-(--cream)"
+                        onClick={closeSearch}
+                        aria-label="Close search"
+                        title="Close search (Esc)"
+                        className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
                       >
                         <AppIcon icon={XIcon} className="size-3" />
                       </button>
-                    ) : (
-                      <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px]">/</Kbd>
-                    )}
+                    </div>
                   </div>
-                </div>
+                )}
 
-                {/* Explorer file tree */}
+                {/* File tree */}
                 <div className="flex min-h-0 flex-1 flex-col">
                   <FileTree
                     snapshot={explorerSnapshot}
                     selectionSnapshot={snapshot}
                     repoUrl={repoUrl}
-                    filterQuery={searchQuery}
+                    filterQuery={searchOpen ? searchQuery : ""}
+                    onFirstMatchChange={setFirstSearchMatch}
                   />
                 </div>
               </aside>

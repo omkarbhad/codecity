@@ -66,6 +66,16 @@ interface ProviderPreset {
 
 const PRESETS: ProviderPreset[] = [
   {
+    id: "hermes",
+    label: "Hermes Agent",
+    provider: "direct",
+    baseUrl: "http://127.0.0.1:8642/v1",
+    model: "hermes-agent",
+    keyPlaceholder: "Optional Hermes bearer token",
+    needsKey: false,
+    hint: "Connects to your local Hermes Gateway (127.0.0.1:8642) and renders interactive OpenUI & BoardUI artifacts for your codebase.",
+  },
+  {
     id: "demo",
     label: "Built-in Demo",
     provider: "demo",
@@ -494,7 +504,7 @@ export function AssistantPanel({
     <div className={compact ? "space-y-2.5" : "space-y-3"}>
       {/* Provider preset pills */}
       <div className="grid grid-cols-2 gap-1.5">
-        {PRESETS.map((p) => {
+        {PRESETS.map((p, idx) => {
           const active = presetId === p.id
           return (
             <button
@@ -502,6 +512,8 @@ export function AssistantPanel({
               type="button"
               onClick={() => selectPreset(p)}
               className={`h-7 rounded-md border px-2 text-[11.5px] font-medium transition-colors ${
+                idx === 0 ? "col-span-2" : ""
+              } ${
                 active
                   ? "border-primary/60 bg-primary/15 text-(--cream)"
                   : "border-(--border-pixel) bg-(--bg) text-(--muted) hover:border-(--border-light) hover:text-(--cream)"
@@ -773,7 +785,7 @@ export function AssistantPanel({
               </div>
               <div>
                 <h3 className="text-[13.5px] font-medium text-(--cream)">Connect Model</h3>
-                <p className="text-[11.5px] text-(--muted)">Qwen, Gemini, or OpenUI Gateway</p>
+                <p className="text-[11.5px] text-(--muted)">Hermes Agent, Qwen, Gemini, or OpenUI Gateway</p>
               </div>
             </div>
             {renderProviderForm(false)}
