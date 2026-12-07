@@ -664,7 +664,11 @@ export function AssistantPanel({
   )
 
   return (
-    <div className="cc-openui-shell flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+    <div
+      className={`cc-openui-shell flex h-full min-h-0 flex-col bg-(--bg) text-(--cream) ${
+        expanded ? "cc-openui-expanded" : "cc-openui-docked"
+      }`}
+    >
       {/* Compact native header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
         <div className="flex min-w-0 items-center gap-1.5">

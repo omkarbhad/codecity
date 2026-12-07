@@ -501,3 +501,41 @@
   color: inherit;
   font-size: inherit;
 }
+
+/* ── Scoped OpenUI AgentInterface overrides for CodeCity side panel ── */
+.cc-openui-shell .openui-agent-container {
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+}
+.cc-openui-docked .openui-agent-container {
+  padding: 0 !important;
+  gap: 0 !important;
+}
+.cc-openui-docked .openui-agent-sidebar-container {
+  display: none !important;
+}
+.cc-openui-docked .openui-agent-thread-container,
+.cc-openui-docked .openui-agent-main-container,
+.cc-openui-docked .openui-agent-content-container {
+  min-width: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.cc-openui-docked .openui-agent-welcome-screen {
+  padding-inline: 16px !important;
+}
+.cc-openui-docked .openui-agent-welcome-screen__header {
+  max-width: 100% !important;
+}
+.cc-openui-docked .openui-agent-welcome-glow {
+  max-width: 100% !important;
+}
+.cc-openui-docked .openui-agent-welcome-screen__desktop-starters {
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+}
