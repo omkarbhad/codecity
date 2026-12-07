@@ -118,11 +118,11 @@ function ResizeHandle({
       aria-orientation="vertical"
       aria-label={side === "left" ? "Resize explorer" : "Resize details panel"}
       className={cn(
-        "group hidden w-[5px] shrink-0 cursor-col-resize items-stretch justify-center md:flex",
-        side === "left" ? "-ml-[2px] -mr-[3px] z-10" : "-ml-[3px] -mr-[2px] z-10"
+        "group relative z-20 hidden w-[5px] shrink-0 cursor-col-resize items-stretch justify-center md:flex",
+        side === "left" ? "-ml-[3px] -mr-[2px]" : "-ml-[2px] -mr-[3px]"
       )}
     >
-      <span className="w-px bg-(--border-pixel) transition-colors group-hover:bg-(--border-light) group-active:bg-(--muted)" />
+      <span className="w-[2px] rounded-full bg-transparent transition-colors group-hover:bg-primary/50 group-active:bg-primary" />
     </div>
   )
 }
@@ -190,7 +190,7 @@ function SecondaryPanel({
       <ResizeHandle side="right" width={width} onWidthChange={onWidthChange} />
       <aside
         style={{ width }}
-        className="hidden shrink-0 flex-col overflow-hidden bg-(--bg) md:flex"
+        className="hidden shrink-0 flex-col overflow-hidden border-l border-(--border-pixel) bg-(--bg-deep) md:flex"
       >
         <SidePanel snapshot={snapshot} />
       </aside>
@@ -267,11 +267,11 @@ function CanvasToolbar() {
   const setViewDimension = useCityStore((s) => s.setViewDimension)
   const flat = { background: "transparent", padding: 0 }
 
-  // Solid translucent pill (no backdrop-blur over WebGL, preventing macOS WebKit compositor stalls).
+  // Concentric rounded-[10px] outer shell matching inner rounded-[6px] segments (no backdrop-blur over WebGL).
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
-      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
-        <div className="cc-seg" style={flat} role="group" aria-label="View">
+      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[10px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
+        <div className="cc-seg border-0" style={flat} role="group" aria-label="View">
           {VIEWS.map(({ key, label, icon }) => (
             <button key={key} onClick={() => setViewDimension(key)} aria-pressed={viewDimension === key} aria-label={`${label} view`} title={`${label} view`} className="cc-seg-btn">
               <AppIcon icon={icon} active={viewDimension === key} />
@@ -570,7 +570,7 @@ export function ProjectShell({
           <>
             <aside
               style={{ width: primaryWidth }}
-              className="flex shrink-0 flex-col overflow-hidden bg-(--bg-deep)"
+              className="flex shrink-0 flex-col overflow-hidden border-r border-(--border-pixel) bg-(--bg-deep)"
             >
               {/* Compact Explorer header + search */}
               <div className="flex h-9 shrink-0 items-center justify-between px-3">
@@ -671,7 +671,7 @@ export function ProjectShell({
         {showDockedAssistant ? (
           <>
             <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} />
-            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden bg-(--bg) md:flex">
+            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden border-l border-(--border-pixel) bg-(--bg-deep) md:flex">
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
@@ -687,7 +687,7 @@ export function ProjectShell({
         ) : (
           <>
             <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} />
-            <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden bg-(--bg) md:flex">
+            <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden border-l border-(--border-pixel) bg-(--bg-deep) md:flex">
               <SecuritySidebar
                 result={securityResult}
                 loading={securityLoading}
