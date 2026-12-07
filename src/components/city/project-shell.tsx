@@ -41,6 +41,12 @@ import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
 import { LogoMark } from "@/components/logo"
+import { Counter } from "@/components/base/badges/counter"
+import { Kbd } from "@/components/base/kbd/kbd"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { FrameNav, shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 
 // Lazy-load the OpenUI Assistant bundle only when opened so initial project load stays instant.
@@ -264,18 +270,26 @@ function CanvasToolbar() {
   const setViewDimension = useCityStore((s) => s.setViewDimension)
   const flat = { background: "transparent", padding: 0 }
 
-  // Concentric curved floating pill toolbar (no backdrop-blur over WebGL).
+  // Concentric curved floating pill toolbar with BoardUI sliding SegmentedControl.
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
       <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
-        <div className="cc-seg border-0" style={flat} role="group" aria-label="View">
+        <SegmentedControl
+          aria-label="View"
+          variant="plain"
+          selectedKeys={new Set([viewDimension])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "3d" || first === "2d" || first === "network") setViewDimension(first)
+          }}
+        >
           {VIEWS.map(({ key, label, icon }) => (
-            <button key={key} onClick={() => setViewDimension(key)} aria-pressed={viewDimension === key} aria-label={`${label} view`} title={`${label} view`} className="cc-seg-btn">
-              <AppIcon icon={icon} active={viewDimension === key} />
+            <SegmentedControlItem key={key} id={key} className="h-7 gap-1.5 px-2.5 text-[12px]">
+              <AppIcon icon={icon} className="size-3.5" active={viewDimension === key} />
               <span className="hidden @[640px]:inline">{label}</span>
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
         <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} options={LAYOUTS} onChange={setLayoutMode} />
         <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} options={MODES} onChange={setMode} />
@@ -575,9 +589,7 @@ export function ProjectShell({
                 <div className="flex h-10 shrink-0 items-center justify-between px-3.5">
                   <div className="flex items-center gap-2">
                     <span className="text-[12px] font-medium text-(--cream)">Explorer</span>
-                    <span className="rounded-full bg-(--bg-card) px-1.5 py-px font-mono text-[10.5px] tabular-nums text-(--muted)">
-                      {totalExplorerFiles.toLocaleString()}
-                    </span>
+                    <Counter color="neutral">{totalExplorerFiles.toLocaleString()}</Counter>
                   </div>
                   <NewFileButton />
                 </div>
@@ -610,7 +622,7 @@ export function ProjectShell({
                         <AppIcon icon={XIcon} className="size-3" />
                       </button>
                     ) : (
-                      <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10.5px] text-(--dim)">/</kbd>
+                      <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px]">/</Kbd>
                     )}
                   </div>
                 </div>

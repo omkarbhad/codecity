@@ -22,6 +22,8 @@ import {
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
+import { StatusDot } from "@/components/base/badges/status-dot"
 import { library } from "@/lib/openui"
 import { codecityDark, codecityLight } from "@/lib/openui-theme"
 import { useResolvedTheme } from "@/lib/settings"
@@ -669,13 +671,17 @@ export function AssistantPanel({
     >
       {/* Compact native header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-2">
           <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
           <span className="truncate text-[12.5px] font-medium text-(--cream)">Assistant</span>
+          {configured && !activeTool && <StatusDot color="green" halo />}
           {activeTool && (
-            <span className="truncate rounded bg-(--bg-raised) px-1.5 py-0.5 font-mono text-[10.5px] text-(--cream-dark)">
-              {activeTool}…
-            </span>
+            <AgentThinking
+              variant="wave"
+              tone="primary"
+              label={`Running ${activeTool}…`}
+              className="scale-90"
+            />
           )}
         </div>
 
