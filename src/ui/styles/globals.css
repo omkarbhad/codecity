@@ -397,15 +397,15 @@
    (set by ThemeApplier as <html data-theme="light">)
    ============================================================ */
 :root[data-theme="light"] {
-  --bg:           #ffffff;   /* page card */
-  --bg-raised:    #e4e4e7;   /* hover and active fills */
-  --bg-card:      #ececee;   /* raised surfaces, segment track */
-  --bg-deep:      #f5f5f6;   /* window frame, sidebar */
-  --bg-on:        #ffffff;   /* selected segment */
+  --bg:           #ffffff;   /* main canvas & editor */
+  --bg-raised:    #eaecef;   /* hover and active fills */
+  --bg-card:      #f4f4f6;   /* subtle cards, inputs, pills */
+  --bg-deep:      #f8f8fa;   /* sidebar, titlebar */
+  --bg-on:        #ffffff;   /* selected segment/tab */
 
   --border-pixel: rgba(15, 15, 20, 0.08);
-  --border-light: rgba(15, 15, 20, 0.15);
-  --border-strong:#f5f5f6;
+  --border-light: rgba(15, 15, 20, 0.14);
+  --border-strong:#f8f8fa;
 
   --cream:        #111113;
   --cream-dark:   #4a4a50;
@@ -457,20 +457,20 @@
   --color-input: #d6d6da;
   --color-destructive: #d1245f;
 
-  --sidebar: #f5f5f6;
+  --sidebar: #f8f8fa;
   --sidebar-foreground: #111113;
-  --sidebar-accent: #e4e4e7;
+  --sidebar-accent: #eaecef;
   --sidebar-accent-foreground: #111113;
-  --sidebar-border: #e5e5e7;
+  --sidebar-border: rgba(15, 15, 20, 0.08);
 
-  --syn-keyword:  #8839ef;
-  --syn-string:   #2f8a1c;
-  --syn-number:   #d35400;
-  --syn-comment:  #9a9aa2;
-  --syn-function: #1e66f5;
-  --syn-type:     #b7791f;
-  --syn-property: #0b84b8;
-  --syn-tag:      #c4264b;
+  --syn-keyword:  #7c3aed;
+  --syn-string:   #15803d;
+  --syn-number:   #c2410c;
+  --syn-comment:  #8a8a96;
+  --syn-function: #2563eb;
+  --syn-type:     #a16207;
+  --syn-property: #0369a1;
+  --syn-tag:      #be123c;
 
   color-scheme: light;
 }

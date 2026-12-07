@@ -584,7 +584,7 @@ fn build_demo_openui_response(
     let mut children: Vec<String> = Vec::new();
 
     lines.push(format!(
-        "hdr = CardHeader(\"{} — Architecture Snapshot\", \"{} files · {} lines · {} functions · {} districts (Built-in Demo mode)\")",
+        "hdr = CardHeader(\"{} — Architecture Snapshot\", \"{} files · {} lines · {} functions · {} districts\")",
         esc_openui(project_name),
         snap.stats.total_files,
         snap.stats.total_lines,
@@ -592,6 +592,43 @@ fn build_demo_openui_response(
         snap.districts.len(),
     ));
     children.push("hdr".to_string());
+
+    // Language / district tags using built-in OpenUI TagBlock
+    let mut dist_counts: Vec<(&str, usize)> = snap
+        .districts
+        .iter()
+        .map(|d| (d.name.as_str(), d.files.len()))
+        .collect();
+    dist_counts.sort_by_key(|a| std::cmp::Reverse(a.1));
+    if !dist_counts.is_empty() {
+        let tags: Vec<String> = dist_counts
+            .iter()
+            .take(5)
+            .map(|(name, count)| format!("Tag(\"{} ({})\")", esc_openui(name), count))
+            .collect();
+        lines.push(format!("tags = TagBlock([{}])", tags.join(", ")));
+        children.push("tags".to_string());
+    }
+
+    // District breakdown table using built-in OpenUI Table + Col
+    if dist_counts.len() >= 2 && !lower.contains("audit") {
+        let names: Vec<String> = dist_counts
+            .iter()
+            .take(6)
+            .map(|(n, _)| format!("\"{}\"", esc_openui(n)))
+            .collect();
+        let counts: Vec<String> = dist_counts
+            .iter()
+            .take(6)
+            .map(|(_, c)| c.to_string())
+            .collect();
+        lines.push(format!(
+            "tbl = Table([Col(\"District\", [{}]), Col(\"Files\", [{}], \"number\")])",
+            names.join(", "),
+            counts.join(", ")
+        ));
+        children.push("tbl".to_string());
+    }
 
     // Build a real Mermaid flowchart from the top connected files in the snapshot.
     let mut edges: Vec<String> = Vec::new();
@@ -685,6 +722,13 @@ fn build_demo_openui_response(
         ));
         children.push(var);
     }
+
+    // Interactive FollowUpBlock chips so clicking a suggestion sends the next turn
+    lines.push(
+        "followups = FollowUpBlock([FollowUpItem(\"Highlight complexity & audit risks\"), FollowUpItem(\"Map core architecture and dependencies\")])"
+            .to_string(),
+    );
+    children.push("followups".to_string());
 
     format!("root = Stack([{}])\n{}", children.join(", "), lines.join("\n"))
 }

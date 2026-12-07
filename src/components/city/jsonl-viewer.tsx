@@ -15,7 +15,24 @@ import { cn } from "@codecity/ui/lib/utils"
 import { JsonViewer } from "./json-viewer"
 
 const PAGE_SIZE = 200
-const SUMMARY_KEYS = ["id", "name", "type", "event", "role", "status", "level", "method", "model", "title", "message", "path"]
+const SUMMARY_KEYS = [
+  "task_id",
+  "id",
+  "name",
+  "title",
+  "event",
+  "type",
+  "role",
+  "method",
+  "model",
+  "action",
+  "target",
+  "path",
+  "message",
+  "query",
+  "prompt",
+]
+const STATUS_KEYS = ["outcome", "status", "result", "level", "state", "severity"]
 
 interface JsonlRecord {
   index: number
@@ -24,6 +41,56 @@ interface JsonlRecord {
   value: unknown
   error: string | null
   summary: string
+  badge: { label: string; tone: "ok" | "high" | "med" | "low" } | null
+}
+
+function extractBadge(val: unknown): JsonlRecord["badge"] {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return null
+  const rec = val as Record<string, unknown>
+  for (const k of STATUS_KEYS) {
+    const v = rec[k]
+    if (typeof v === "string" && v.trim()) {
+      const low = v.trim().toLowerCase()
+      if (/(fail|error|err|fatal|critical|high|reject|crash|oom)/.test(low)) {
+        return { label: v.trim(), tone: "high" }
+      }
+      if (/(success|pass|ok|done|complete|valid|healthy)/.test(low)) {
+        return { label: v.trim(), tone: "ok" }
+      }
+      if (/(warn|pending|retry|skip|timeout|med)/.test(low)) {
+        return { label: v.trim(), tone: "med" }
+      }
+      return { label: v.trim(), tone: "low" }
+    }
+  }
+  return null
+}
+
+function badgeClasses(tone: "ok" | "high" | "med" | "low") {
+  switch (tone) {
+    case "high":
+      return "border-(--sev-high)/30 bg-(--sev-high)/12 text-(--sev-high)"
+    case "ok":
+      return "border-(--sev-ok)/30 bg-(--sev-ok)/12 text-(--sev-ok)"
+    case "med":
+      return "border-(--sev-med)/30 bg-(--sev-med)/12 text-(--sev-med)"
+    default:
+      return "border-(--sev-low)/30 bg-(--sev-low)/12 text-(--sev-low)"
+  }
+}
+
+function cellColorClass(val: unknown): string {
+  if (val === null || val === undefined) return "text-(--dim) italic"
+  if (typeof val === "string") {
+    const low = val.toLowerCase()
+    if (low === "failure" || low === "failed" || low === "error") return "text-(--sev-high) font-medium"
+    if (low === "success" || low === "passed" || low === "ok") return "text-(--sev-ok) font-medium"
+    return "text-(--syn-string)"
+  }
+  if (typeof val === "number") return "text-(--syn-number)"
+  if (typeof val === "boolean") return "text-(--syn-keyword)"
+  if (Array.isArray(val)) return "text-(--syn-function)"
+  return "text-(--syn-property)"
 }
 
 function summarizeValue(val: unknown): string {
@@ -90,6 +157,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           value,
           error: null,
           summary: summarizeValue(value),
+          badge: extractBadge(value),
         })
       } catch (e) {
         errorCount++
@@ -100,6 +168,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           value: null,
           error: e instanceof Error ? e.message : "Invalid JSON",
           summary: raw.slice(0, 120),
+          badge: null,
         })
       }
     }
@@ -331,14 +400,14 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                       </td>
                       {parsed.columns.length > 0 ? (
                         parsed.columns.map((col) => (
-                          <td key={col} className="max-w-[240px] truncate px-2.5 py-1.5 font-mono text-[11.5px] text-(--cream-dark)">
-                            {rec.error ? (
-                              <span className="text-(--sev-med)">Invalid JSON</span>
-                            ) : obj ? (
-                              formatCell(obj[col])
-                            ) : (
-                              "—"
+                          <td
+                            key={col}
+                            className={cn(
+                              "max-w-[240px] truncate px-2.5 py-1.5 font-mono text-[11.5px]",
+                              rec.error ? "text-(--sev-med)" : obj ? cellColorClass(obj[col]) : "text-(--dim)"
                             )}
+                          >
+                            {rec.error ? "Invalid JSON" : obj ? formatCell(obj[col]) : "—"}
                           </td>
                         ))
                       ) : (
@@ -384,10 +453,22 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] font-medium tabular-nums text-(--cream)">
-                        #{rec.index + 1}
-                      </span>
-                      <span className="font-mono text-[10.5px] tabular-nums text-(--dim)">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="font-mono text-[11px] font-semibold tabular-nums text-(--cream)">
+                          #{rec.index + 1}
+                        </span>
+                        {rec.badge && (
+                          <span
+                            className={cn(
+                              "max-w-[110px] truncate rounded border px-1.5 py-px font-mono text-[9.5px] font-medium",
+                              badgeClasses(rec.badge.tone)
+                            )}
+                          >
+                            {rec.badge.label}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-(--dim)">
                         L{rec.lineNumber}
                       </span>
                     </div>
@@ -397,7 +478,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                         {rec.error}
                       </span>
                     ) : (
-                      <span className="truncate font-mono text-[11px] text-(--muted)">
+                      <span className="truncate font-mono text-[11px] text-(--syn-property)">
                         {rec.summary}
                       </span>
                     )}
