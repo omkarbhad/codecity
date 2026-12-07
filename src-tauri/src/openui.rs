@@ -669,34 +669,41 @@ pub fn spawn_chat_stream(
                         break;
                     }
 
-                    if let Some(delta) = parsed
-                        .get("choices")
-                        .and_then(|c| c.get(0))
-                        .and_then(|c| c.get("delta"))
-                    {
-                        if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
-                            assistant_content.push_str(text);
-                            let _ = app_handle.emit(
-                                &event_name,
-                                json!({ "kind": "chunk", "data": parsed }),
-                            );
-                        }
+                    if let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) {
+                        let finish_reason = choice
+                            .get("finish_reason")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if let Some(delta) = choice.get("delta") {
+                            if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
+                                assistant_content.push_str(text);
+                                let _ = app_handle.emit(
+                                    &event_name,
+                                    json!({ "kind": "chunk", "data": parsed }),
+                                );
+                            } else if finish_reason == "stop" {
+                                let _ = app_handle.emit(
+                                    &event_name,
+                                    json!({ "kind": "chunk", "data": parsed }),
+                                );
+                            }
 
-                        if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
-                            for tc in tcs {
-                                let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0)
-                                    as usize;
-                                let entry = tool_calls_map.entry(idx).or_default();
-                                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                                    entry.id.push_str(id);
-                                }
-                                if let Some(f) = tc.get("function") {
-                                    if let Some(name) = f.get("name").and_then(|v| v.as_str()) {
-                                        entry.name.push_str(name);
+                            if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                                for tc in tcs {
+                                    let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0)
+                                        as usize;
+                                    let entry = tool_calls_map.entry(idx).or_default();
+                                    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                                        entry.id.push_str(id);
                                     }
-                                    if let Some(args) = f.get("arguments").and_then(|v| v.as_str())
-                                    {
-                                        entry.arguments.push_str(args);
+                                    if let Some(f) = tc.get("function") {
+                                        if let Some(name) = f.get("name").and_then(|v| v.as_str()) {
+                                            entry.name.push_str(name);
+                                        }
+                                        if let Some(args) = f.get("arguments").and_then(|v| v.as_str())
+                                        {
+                                            entry.arguments.push_str(args);
+                                        }
                                     }
                                 }
                             }
@@ -746,6 +753,10 @@ pub fn spawn_chat_stream(
             turn_messages.push(assistant_tc_msg);
 
             for (_, tc) in ordered {
+                let _ = app_handle.emit(
+                    &event_name,
+                    json!({ "kind": "tool", "name": tc.name }),
+                );
                 let output = run_tool(
                     &tc.name,
                     &tc.arguments,

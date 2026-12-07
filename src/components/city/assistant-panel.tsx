@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AgentInterface,
-  ThemeProvider,
   openAIAdapter,
   openAIMessageFormat,
   type ChatLLM,
@@ -43,8 +42,9 @@ import { useCityStore } from "./use-city-store"
 import { useEditorStore } from "./use-editor-store"
 
 interface OpenUiChunkEvent {
-  kind: "chunk" | "error" | "done"
+  kind: "chunk" | "tool" | "error" | "done"
   data?: unknown
+  name?: string
   errorType?: string
   message?: string
 }
@@ -124,6 +124,7 @@ export function AssistantPanel({
   const [apiKeyInput, setApiKeyInput] = useState("")
   const [savingKey, setSavingKey] = useState(false)
   const [keyError, setKeyError] = useState<string | null>(null)
+  const [activeTool, setActiveTool] = useState<string | null>(null)
   const modelRef = useRef(selectedModel)
   modelRef.current = selectedModel
 
@@ -227,11 +228,15 @@ export function AssistantPanel({
               unlisten = await listen<OpenUiChunkEvent>(`openui:chunk:${requestId}`, (event) => {
                 if (closed) return
                 const payload = event.payload
-                if (payload.kind === "chunk" && payload.data) {
+                if (payload.kind === "tool" && payload.name) {
+                  setActiveTool(payload.name)
+                } else if (payload.kind === "chunk" && payload.data) {
+                  setActiveTool(null)
                   controller.enqueue(
                     encoder.encode(`data: ${JSON.stringify(payload.data)}\n\n`)
                   )
                 } else if (payload.kind === "error") {
+                  setActiveTool(null)
                   closed = true
                   signal.removeEventListener("abort", onAbort)
                   cleanup()
@@ -239,6 +244,7 @@ export function AssistantPanel({
                     new Error(payload.message || "OpenUI Gateway returned an error.")
                   )
                 } else if (payload.kind === "done") {
+                  setActiveTool(null)
                   closed = true
                   signal.removeEventListener("abort", onAbort)
                   cleanup()
@@ -349,20 +355,23 @@ export function AssistantPanel({
   const configured = status?.configured ?? false
   const desktop = isTauri()
   const resolvedTheme = useResolvedTheme()
+  const openuiTheme = useMemo(
+    () => ({ mode: resolvedTheme, lightTheme: codecityLight, darkTheme: codecityDark }),
+    [resolvedTheme]
+  )
 
   return (
-    <ThemeProvider
-      mode={resolvedTheme}
-      lightTheme={codecityLight}
-      darkTheme={codecityDark}
-      cssSelector=".cc-openui-shell"
-    >
     <div className="cc-openui-shell flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       {/* Compact native header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
           <span className="truncate text-[12.5px] font-medium text-(--fg-1)">Assistant</span>
+          {activeTool && (
+            <span className="truncate rounded bg-(--bg-raised) px-1.5 py-0.5 font-mono text-[10.5px] text-(--fg-3)">
+              {activeTool}…
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
@@ -546,13 +555,18 @@ export function AssistantPanel({
             storage={storage}
             componentLibrary={library}
             onAction={handleAction}
-            disableThemeProvider
+            theme={openuiTheme}
             agentName={`CodeCity · ${projectName}`}
             starters={STARTERS}
-          />
+            starterVariant="short"
+          >
+            <AgentInterface.Welcome
+              title={projectName}
+              description="Explore architecture, call graphs, complexity hubs, and files with live interactive UI."
+            />
+          </AgentInterface>
         </div>
       )}
     </div>
-    </ThemeProvider>
   )
 }
