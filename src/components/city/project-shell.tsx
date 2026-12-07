@@ -401,13 +401,20 @@ function PrimaryPanelContent({
     return () => window.clearTimeout(id)
   }, [view, searchFocusKey])
 
+  const totalExplorerFiles = useMemo(() => {
+    if (explorerSnapshot.sourceTree && explorerSnapshot.sourceTree.length > 0) {
+      return explorerSnapshot.sourceTree.filter((e) => e.isFile).length
+    }
+    return explorerSnapshot.files.length
+  }, [explorerSnapshot])
+
   switch (view) {
     case "home":
       return null
     case "explorer":
       return (
         <>
-          <PanelHeader onBack={onBack} title="Explorer" subtitle={`${explorerSnapshot.files.length.toLocaleString()} files`} action={<NewFileButton />} />
+          <PanelHeader onBack={onBack} title="Explorer" subtitle={`${totalExplorerFiles.toLocaleString()} files`} action={<NewFileButton />} />
           <div className="shrink-0 px-2.5 pb-2 pt-0.5">
             <div className="group relative">
               <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) transition-colors group-focus-within:text-(--cream)" />
@@ -431,7 +438,7 @@ function PrimaryPanelContent({
             </div>
           </div>
           <div className="flex min-h-0 flex-1 flex-col">
-            <FileTree snapshot={explorerSnapshot} selectionSnapshot={snapshot} filterQuery={searchQuery} />
+            <FileTree snapshot={explorerSnapshot} selectionSnapshot={snapshot} repoUrl={repoUrl} filterQuery={searchQuery} />
           </div>
         </>
       )
@@ -875,10 +882,16 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
   const agentMode = useCityStore((s) => s.agentMode)
   const workingAgents = useAgentActivity().sessions.filter((session) => session.active).length
   const fileTypeCount = useMemo(() => new Set(explorerSnapshot.files.map((f) => getExtension(f.path))).size, [explorerSnapshot.files])
+  const totalExplorerFiles = useMemo(() => {
+    if (explorerSnapshot.sourceTree && explorerSnapshot.sourceTree.length > 0) {
+      return explorerSnapshot.sourceTree.filter((e) => e.isFile).length
+    }
+    return explorerSnapshot.files.length
+  }, [explorerSnapshot])
   const activities = activitiesFor(repoUrl).map((item) => ({
     ...item,
     meta:
-      item.id === "explorer" ? explorerSnapshot.files.length.toLocaleString()
+      item.id === "explorer" ? totalExplorerFiles.toLocaleString()
       : item.id === "legend" ? String(snapshot.districts.length)
       : item.id === "filters" ? String(fileTypeCount)
       : item.id === "agents" ? (workingAgents > 0 ? `${workingAgents} working` : agentMode ? "On" : "Beta")
