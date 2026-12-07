@@ -15,7 +15,7 @@ import { cx, sortCx } from "@/utils/cx";
  * beside its label) where the ring reads as a second mark.
  */
 
-type StatusDotColor = "green" | "yellow" | "indigo";
+type StatusDotColor = "green" | "yellow" | "indigo" | "red";
 
 export interface StatusDotProps extends HTMLAttributes<HTMLSpanElement> {
   color?: StatusDotColor;
@@ -30,11 +30,13 @@ const styles = sortCx({
     green: "bg-status-dot-green-halo",
     yellow: "bg-status-dot-yellow-halo",
     indigo: "bg-status-dot-indigo-halo",
+    red: "bg-red-500/20",
   },
   dot: {
     green: "bg-green-500",
     yellow: "bg-yellow-500",
     indigo: "bg-indigo-500",
+    red: "bg-red-500",
   },
 });
 
