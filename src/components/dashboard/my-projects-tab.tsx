@@ -4,7 +4,12 @@ import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
 import { PlusIcon, CircleAlertIcon, TriangleAlertIcon, XIcon, Building2Icon, Trash2Icon, GithubIcon, LayoutGridIcon, ListIcon, LoaderCircleIcon, RefreshCwIcon, CircleStopIcon, SquareIcon, CheckIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Button } from "@codecity/ui/components/button"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { ProgressBar } from "@/components/base/progress/progress"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { MiniCityPreview } from "@/components/city/mini-city-preview"
 import type { CitySnapshot } from "@/lib/types/city"
 import { getProjectSnapshot, deleteProject as deleteProjectTauri, refreshAnalysis, getProject, cancelProject } from "@/lib/tauri"
@@ -318,9 +323,13 @@ function ProjectCard({
         {isActive && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8">
             <span className="text-[30px] font-semibold leading-none tabular-nums text-(--cream)">{currentProgress}%</span>
-            <div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={currentProgress} className="h-1 w-full max-w-[180px] overflow-hidden rounded-full bg-(--bg-raised)">
-              <div className="h-full rounded-full bg-primary transition-[width] duration-700 ease-out" style={{ width: `${currentProgress}%` }} />
-            </div>
+            <ProgressBar
+              aria-label="Analysis progress"
+              value={currentProgress}
+              isIndeterminate={currentProgress <= 0}
+              size="sm"
+              className="w-full max-w-[180px]"
+            />
           </div>
         )}
         {isQueued && <div className="absolute inset-0 flex items-center justify-center text-[12px] text-(--muted)">Waiting for the city being built</div>}
@@ -465,10 +474,10 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         title="Couldn't load your cities"
         description="The project list didn't load. Your cities are still saved; try again."
         action={
-          <Button onClick={() => refetch()} size="sm" variant="outline" className="h-9 gap-2 px-4 text-[12px] font-medium rounded-full">
+          <BuiButton variant="secondary" size="small" onClick={() => refetch()}>
             <AppIcon icon={RefreshCwIcon} className="size-3.5" />
             Try again
-          </Button>
+          </BuiButton>
         }
       />
     )
@@ -481,14 +490,14 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         title="No cities yet"
         description="Analyze a GitHub repo to generate an interactive 3D city from its codebase."
         action={
-          <Button
+          <BuiButton
+            variant="primary"
+            size="small"
             onClick={() => onCreateCity?.()}
-            size="sm"
-            className="h-9 gap-2 bg-primary px-4 text-[12px] font-medium leading-none text-primary-foreground active:translate-y-px rounded-full hover:brightness-105"
           >
             <AppIcon icon={PlusIcon} className="size-3.5" />
             New city
-          </Button>
+          </BuiButton>
         }
       />
     )
@@ -528,18 +537,26 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
           {totalLines > 0 && <span>{formatNumber(totalLines)} lines of code</span>}
           {processingProjects.length > 0 && <span className="text-primary">{processingProjects.length} building</span>}
         </p>
-        <div className="cc-seg" role="group" aria-label="Layout">
-          <button type="button" onClick={() => setView("grid")} className="cc-seg-btn h-7 px-2.5" title="Grid view" aria-label="Grid view" aria-pressed={view === "grid"}>
-            <AppIcon icon={LayoutGridIcon} active={view === "grid"} />
-          </button>
-          <button type="button" onClick={() => setView("list")} className="cc-seg-btn h-7 px-2.5" title="List view" aria-label="List view" aria-pressed={view === "list"}>
-            <AppIcon icon={ListIcon} active={view === "list"} />
-          </button>
-        </div>
-        <Button onClick={() => onCreateCity?.()} size="sm" className="h-8 gap-1.5 px-3.5 text-[13px]">
+        <SegmentedControl
+          aria-label="Layout"
+          variant="solid"
+          selectedKeys={new Set([view])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "grid" || first === "list") setView(first)
+          }}
+        >
+          <SegmentedControlItem id="grid" className="h-7 px-2.5" aria-label="Grid view">
+            <AppIcon icon={LayoutGridIcon} className="size-3.5" active={view === "grid"} />
+          </SegmentedControlItem>
+          <SegmentedControlItem id="list" className="h-7 px-2.5" aria-label="List view">
+            <AppIcon icon={ListIcon} className="size-3.5" active={view === "list"} />
+          </SegmentedControlItem>
+        </SegmentedControl>
+        <BuiButton variant="primary" size="small" onClick={() => onCreateCity?.()}>
           <AppIcon icon={PlusIcon} className="size-3.5" />
           New city
-        </Button>
+        </BuiButton>
       </div>
 
       {actionError && (
