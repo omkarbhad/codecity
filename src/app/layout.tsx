@@ -1,19 +1,22 @@
 import type { Metadata } from "next"
-import { DM_Mono, Instrument_Sans } from "next/font/google"
+import localFont from "next/font/local"
 import "@codecity/ui/styles/globals.css"
 import { Providers } from "./providers"
 
 // Same type as Ghostly: Instrument Sans for the interface, DM Mono for code.
-const instrumentSans = Instrument_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+// Self-hosted locally so desktop builds work offline without fetching Google Fonts.
+const instrumentSans = localFont({
+  src: "./fonts/instrument-sans-latin-wght-normal.woff2",
+  weight: "400 700",
   variable: "--font-ui",
   display: "swap",
 })
 
-const dmMono = DM_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
+const dmMono = localFont({
+  src: [
+    { path: "./fonts/dm-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/dm-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+  ],
   variable: "--font-mono",
   display: "swap",
 })
