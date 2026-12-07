@@ -1,0 +1,799 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use codecity_core::CitySnapshot;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::oneshot;
+
+use crate::analysis::Database;
+use crate::files;
+
+const GATEWAY_CHAT_URL: &str = "https://api.thesys.dev/v1/chat/completions";
+const OPENUI_SYSTEM_PROMPT: &str = include_str!("openui_system_prompt.txt");
+const MAX_TOOL_ROUNDS: usize = 6;
+const MAX_SOURCE_LINES: usize = 200;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelOption {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub provider: &'static str,
+}
+
+pub const ALLOWED_MODELS: &[ModelOption] = &[
+    ModelOption {
+        id: "openai/gpt-5",
+        label: "GPT-5",
+        provider: "OpenAI",
+    },
+    ModelOption {
+        id: "openai/gpt-5-mini",
+        label: "GPT-5 Mini",
+        provider: "OpenAI",
+    },
+    ModelOption {
+        id: "anthropic/claude-sonnet-4-5",
+        label: "Claude Sonnet 4.5",
+        provider: "Anthropic",
+    },
+    ModelOption {
+        id: "anthropic/claude-opus-4-5",
+        label: "Claude Opus 4.5",
+        provider: "Anthropic",
+    },
+    ModelOption {
+        id: "google/gemini-2.5-pro",
+        label: "Gemini 2.5 Pro",
+        provider: "Google",
+    },
+    ModelOption {
+        id: "google/gemini-2.5-flash",
+        label: "Gemini 2.5 Flash",
+        provider: "Google",
+    },
+];
+
+pub const DEFAULT_MODEL: &str = "openai/gpt-5";
+
+#[derive(Default, Clone)]
+pub struct ActiveStreams {
+    inner: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+}
+
+impl ActiveStreams {
+    pub fn register(&self, request_id: String, tx: oneshot::Sender<()>) {
+        if let Ok(mut map) = self.inner.lock() {
+            map.insert(request_id, tx);
+        }
+    }
+
+    pub fn remove(&self, request_id: &str) {
+        if let Ok(mut map) = self.inner.lock() {
+            map.remove(request_id);
+        }
+    }
+
+    pub fn cancel(&self, request_id: &str) -> bool {
+        if let Ok(mut map) = self.inner.lock() {
+            if let Some(tx) = map.remove(request_id) {
+                let _ = tx.send(());
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRequestParams {
+    pub request_id: String,
+    pub project_id: String,
+    pub thread_id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    pub user_message: Value,
+}
+
+fn validate_model(requested: Option<&str>) -> Result<&'static str, String> {
+    let target = requested.unwrap_or(DEFAULT_MODEL).trim();
+    ALLOWED_MODELS
+        .iter()
+        .find(|m| m.id == target)
+        .map(|m| m.id)
+        .ok_or_else(|| format!("Unsupported model: {target}"))
+}
+
+fn build_project_summary(project_name: &str, snapshot: Option<&CitySnapshot>) -> String {
+    let Some(snap) = snapshot else {
+        return format!(
+            "\n\n---\nActive CodeCity Project: {project_name}\nNo snapshot loaded yet. Ask the user to analyze the project if they need architecture metrics."
+        );
+    };
+
+    let mut districts: Vec<(&str, usize)> = snap
+        .districts
+        .iter()
+        .map(|d| (d.name.as_str(), d.files.len()))
+        .collect();
+    districts.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let district_list = districts
+        .iter()
+        .take(10)
+        .map(|(name, count)| format!("{name} ({count})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let mut by_in_degree: Vec<_> = snap.files.iter().collect();
+    by_in_degree.sort_by_key(|a| std::cmp::Reverse(a.in_degree));
+    let top_hubs = by_in_degree
+        .iter()
+        .take(8)
+        .map(|f| format!("{} (in:{}, {} LOC)", f.path, f.in_degree, f.lines))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    format!(
+        "\n\n---\nActive CodeCity Project: {project_name}\nStats: {} files, {} lines, {} functions, {} districts.\nTop districts: {district_list}\nTop hubs: {top_hubs}\nUse the codebase tools (overview, explain, find_callers, find_callees, find_path, hubs, get_source) to inspect details on demand.",
+        snap.stats.total_files,
+        snap.stats.total_lines,
+        snap.stats.total_functions,
+        snap.districts.len(),
+    )
+}
+
+fn tool_declarations() -> Value {
+    json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "overview",
+                "description": "Return high-level stats, districts, top hubs, and entry points for the active CodeCity project.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "explain",
+                "description": "Return parsed metadata for a specific repository file: language, lines, complexity, district, functions, classes, types, imports, and imported_by.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Repository-relative file path." }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "find_callers",
+                "description": "List repository files that import or depend on the given file path.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Repository-relative file path." }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "find_callees",
+                "description": "List internal repository files and external packages imported by the given file path.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Repository-relative file path." }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "find_path",
+                "description": "Find the shortest directed import path between two repository files.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "from": { "type": "string", "description": "Starting file path." },
+                        "to": { "type": "string", "description": "Destination file path." }
+                    },
+                    "required": ["from", "to"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "hubs",
+                "description": "Return the top files ranked by in-degree (fan-in), out-degree (fan-out), complexity, or lines of code.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sort_by": {
+                            "type": "string",
+                            "enum": ["in_degree", "out_degree", "complexity", "lines"]
+                        },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 25 }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_source",
+                "description": "Read a slice of lines (up to 200 lines) from a repository file.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Repository-relative file path." },
+                        "start_line": { "type": "integer", "minimum": 1 },
+                        "end_line": { "type": "integer", "minimum": 1 }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                }
+            }
+        }
+    ])
+}
+
+fn find_file<'a>(snap: &'a CitySnapshot, query: &str) -> Option<&'a codecity_core::layout::FileData> {
+    let trimmed = query.trim().trim_start_matches("./");
+    snap.files
+        .iter()
+        .find(|f| f.path == trimmed)
+        .or_else(|| snap.files.iter().find(|f| f.path.ends_with(trimmed)))
+}
+
+fn run_tool(
+    name: &str,
+    args_str: &str,
+    snapshot: Option<&CitySnapshot>,
+    repo_root: Option<&std::path::Path>,
+) -> String {
+    let args: Value = serde_json::from_str(args_str).unwrap_or_else(|_| json!({}));
+
+    let result = match name {
+        "overview" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available for this project." }).to_string();
+            };
+            let mut districts: Vec<Value> = snap
+                .districts
+                .iter()
+                .map(|d| json!({ "name": d.name, "files": d.files.len() }))
+                .collect();
+            districts.truncate(20);
+            let hubs: Vec<Value> = snap
+                .network
+                .hubs
+                .iter()
+                .take(10)
+                .map(|h| json!({ "path": h.path, "inDegree": h.in_degree }))
+                .collect();
+            let entry_points: Vec<Value> = snap
+                .network
+                .entry_points
+                .iter()
+                .take(10)
+                .map(|e| json!({ "path": e.path, "outDegree": e.out_degree, "reachable": e.reachable }))
+                .collect();
+            json!({
+                "totalFiles": snap.stats.total_files,
+                "totalLines": snap.stats.total_lines,
+                "totalFunctions": snap.stats.total_functions,
+                "districts": districts,
+                "hubs": hubs,
+                "entryPoints": entry_points,
+            })
+        }
+        "explain" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            match find_file(snap, path) {
+                Some(f) => json!({
+                    "path": f.path,
+                    "language": f.language,
+                    "lines": f.lines,
+                    "complexity": f.complexity,
+                    "district": f.district,
+                    "inDegree": f.in_degree,
+                    "outDegree": f.out_degree,
+                    "functions": f.functions.iter().take(40).map(|fn_info| json!({
+                        "name": fn_info.name,
+                        "lines": fn_info.lines,
+                        "exported": fn_info.exported,
+                        "startLine": fn_info.start_line,
+                    })).collect::<Vec<_>>(),
+                    "classes": f.classes.iter().take(20).map(|c| &c.name).collect::<Vec<_>>(),
+                    "types": f.types.iter().take(20).map(|t| &t.name).collect::<Vec<_>>(),
+                    "imports": f.imports.iter().take(30).collect::<Vec<_>>(),
+                    "importedBy": f.imported_by.iter().take(30).collect::<Vec<_>>(),
+                    "externalImports": f.external_imports.iter().take(25).collect::<Vec<_>>(),
+                }),
+                None => json!({ "error": format!("File not found in snapshot: {path}") }),
+            }
+        }
+        "find_callers" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            match find_file(snap, path) {
+                Some(f) => json!({
+                    "path": f.path,
+                    "callerCount": f.imported_by.len(),
+                    "callers": f.imported_by.iter().take(50).collect::<Vec<_>>(),
+                }),
+                None => json!({ "error": format!("File not found: {path}") }),
+            }
+        }
+        "find_callees" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            match find_file(snap, path) {
+                Some(f) => json!({
+                    "path": f.path,
+                    "internalImports": f.imports.iter().take(50).collect::<Vec<_>>(),
+                    "externalImports": f.external_imports.iter().take(50).collect::<Vec<_>>(),
+                }),
+                None => json!({ "error": format!("File not found: {path}") }),
+            }
+        }
+        "find_path" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let from_q = args.get("from").and_then(|v| v.as_str()).unwrap_or("");
+            let to_q = args.get("to").and_then(|v| v.as_str()).unwrap_or("");
+            let (Some(from_f), Some(to_f)) = (find_file(snap, from_q), find_file(snap, to_q)) else {
+                return json!({ "error": "Could not locate one or both files in snapshot." })
+                    .to_string();
+            };
+            let by_path: HashMap<&str, &codecity_core::layout::FileData> =
+                snap.files.iter().map(|f| (f.path.as_str(), f)).collect();
+            let mut visited: HashSet<&str> = HashSet::new();
+            let mut prev: HashMap<&str, &str> = HashMap::new();
+            let mut queue: VecDeque<&str> = VecDeque::new();
+            visited.insert(from_f.path.as_str());
+            queue.push_back(from_f.path.as_str());
+
+            let mut found = false;
+            while let Some(curr) = queue.pop_front() {
+                if curr == to_f.path.as_str() {
+                    found = true;
+                    break;
+                }
+                if let Some(f) = by_path.get(curr) {
+                    for imp in &f.imports {
+                        if visited.insert(imp.as_str()) {
+                            prev.insert(imp.as_str(), curr);
+                            queue.push_back(imp.as_str());
+                        }
+                    }
+                }
+            }
+            if found {
+                let mut chain = vec![to_f.path.as_str()];
+                let mut cursor = to_f.path.as_str();
+                while let Some(&p) = prev.get(cursor) {
+                    chain.push(p);
+                    cursor = p;
+                }
+                chain.reverse();
+                json!({ "found": true, "hops": chain.len().saturating_sub(1), "path": chain })
+            } else {
+                json!({ "found": false, "from": from_f.path, "to": to_f.path })
+            }
+        }
+        "hubs" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let sort_by = args
+                .get("sort_by")
+                .and_then(|v| v.as_str())
+                .unwrap_or("in_degree");
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(10)
+                .clamp(1, 25) as usize;
+            let mut list: Vec<_> = snap.files.iter().collect();
+            match sort_by {
+                "out_degree" => list.sort_by_key(|a| std::cmp::Reverse(a.out_degree)),
+                "complexity" => list.sort_by_key(|a| std::cmp::Reverse(a.complexity)),
+                "lines" => list.sort_by_key(|a| std::cmp::Reverse(a.lines)),
+                _ => list.sort_by_key(|a| std::cmp::Reverse(a.in_degree)),
+            }
+            let items: Vec<Value> = list
+                .into_iter()
+                .take(limit)
+                .map(|f| {
+                    json!({
+                        "path": f.path,
+                        "language": f.language,
+                        "district": f.district,
+                        "lines": f.lines,
+                        "complexity": f.complexity,
+                        "inDegree": f.in_degree,
+                        "outDegree": f.out_degree,
+                    })
+                })
+                .collect();
+            json!({ "sortBy": sort_by, "files": items })
+        }
+        "get_source" => {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(root) = repo_root else {
+                return json!({ "error": "Source reading is only available for local or cloned repositories." }).to_string();
+            };
+            let start = args
+                .get("start_line")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1)
+                .max(1) as usize;
+            let end_req = args
+                .get("end_line")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(start + 120);
+            let end = end_req.min(start + MAX_SOURCE_LINES - 1);
+
+            match files::resolve_readable_in_root(root, path) {
+                Ok(abs) => match std::fs::read_to_string(&abs) {
+                    Ok(content) => {
+                        let lines: Vec<&str> = content.lines().collect();
+                        let total = lines.len();
+                        let s_idx = start.saturating_sub(1).min(total);
+                        let e_idx = end.min(total);
+                        let snippet = lines[s_idx..e_idx]
+                            .iter()
+                            .enumerate()
+                            .map(|(i, l)| format!("{}: {}", s_idx + i + 1, l))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        json!({
+                            "path": path,
+                            "totalLines": total,
+                            "startLine": s_idx + 1,
+                            "endLine": e_idx,
+                            "content": snippet,
+                        })
+                    }
+                    Err(e) => json!({ "error": format!("Failed to read file: {e}") }),
+                },
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        _ => json!({ "error": format!("Unknown tool: {name}") }),
+    };
+
+    result.to_string()
+}
+
+#[derive(Default)]
+struct PendingToolCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+pub fn spawn_chat_stream(
+    app_handle: AppHandle,
+    db: &Database,
+    streams: ActiveStreams,
+    params: ChatRequestParams,
+) -> Result<(), String> {
+    let model = validate_model(params.model.as_deref())?;
+    let api_key = db.thesys_api_key().ok_or_else(|| {
+        "OpenUI Gateway API key is not configured. Add THESYS_API_KEY in Assistant settings or your environment."
+            .to_string()
+    })?;
+
+    let project = db
+        .get_project(&params.project_id)?
+        .ok_or_else(|| "Project not found".to_string())?;
+    let snapshot = db.get_snapshot(&params.project_id).ok().flatten();
+    let history = db.get_openui_messages(&params.thread_id)?;
+    let repo_root = files::local_project_root(db, &project.repo_url).ok();
+
+    let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
+    streams.register(params.request_id.clone(), cancel_tx);
+
+    let event_name = format!("openui:chunk:{}", params.request_id);
+    let request_id = params.request_id.clone();
+    let thread_id = params.thread_id.clone();
+    let user_message = params.user_message.clone();
+    let system_prompt = format!(
+        "{}{}",
+        OPENUI_SYSTEM_PROMPT,
+        build_project_summary(&project.name, snapshot.as_ref())
+    );
+
+    tauri::async_runtime::spawn(async move {
+        let client = reqwest::Client::new();
+        let tools = tool_declarations();
+
+        let mut conversation: Vec<Value> = Vec::with_capacity(history.len() + 2);
+        conversation.push(json!({ "role": "system", "content": system_prompt }));
+        conversation.extend(history);
+        conversation.push(user_message.clone());
+
+        let mut turn_messages: Vec<Value> = vec![user_message];
+        let mut completed_ok = false;
+
+        'rounds: for _round in 0..MAX_TOOL_ROUNDS {
+            let body = json!({
+                "model": model,
+                "messages": conversation,
+                "tools": tools,
+                "stream": true,
+            });
+
+            let send_fut = client
+                .post(GATEWAY_CHAT_URL)
+                .bearer_auth(&api_key)
+                .header("Content-Type", "application/json")
+                .json(&body)
+                .send();
+
+            let resp = tokio::select! {
+                _ = &mut cancel_rx => {
+                    break 'rounds;
+                }
+                res = send_fut => match res {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let _ = app_handle.emit(&event_name, json!({
+                            "kind": "error",
+                            "errorType": "network_error",
+                            "message": format!("Could not reach OpenUI Gateway: {e}"),
+                        }));
+                        break 'rounds;
+                    }
+                }
+            };
+
+            if !resp.status().is_success() {
+                let status = resp.status().as_u16();
+                let raw = resp.text().await.unwrap_or_default();
+                let (err_type, err_msg) = parse_gateway_error(&raw, status);
+                let _ = app_handle.emit(
+                    &event_name,
+                    json!({
+                        "kind": "error",
+                        "errorType": err_type,
+                        "message": err_msg,
+                    }),
+                );
+                break 'rounds;
+            }
+
+            let mut resp = resp;
+            let mut buffer = String::new();
+            let mut assistant_content = String::new();
+            let mut tool_calls_map: HashMap<usize, PendingToolCall> = HashMap::new();
+            let mut cancelled = false;
+
+            loop {
+                let next_chunk = tokio::select! {
+                    _ = &mut cancel_rx => {
+                        cancelled = true;
+                        break;
+                    }
+                    c = resp.chunk() => c,
+                };
+
+                let chunk = match next_chunk {
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) => break,
+                    Err(e) => {
+                        let _ = app_handle.emit(
+                            &event_name,
+                            json!({
+                                "kind": "error",
+                                "errorType": "stream_error",
+                                "message": format!("Stream interrupted: {e}"),
+                            }),
+                        );
+                        cancelled = true;
+                        break;
+                    }
+                };
+
+                buffer.push_str(&String::from_utf8_lossy(&chunk));
+
+                while let Some(newline_idx) = buffer.find('\n') {
+                    let line = buffer[..newline_idx].trim().to_string();
+                    buffer.drain(..=newline_idx);
+
+                    if line.is_empty() || line.starts_with(':') {
+                        continue;
+                    }
+                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                        continue;
+                    };
+                    if data == "[DONE]" {
+                        continue;
+                    }
+
+                    let Ok(parsed) = serde_json::from_str::<Value>(data) else {
+                        continue;
+                    };
+
+                    // Surface mid-stream Gateway error frames verbatim.
+                    if let Some(err) = parsed.get("error") {
+                        let err_type = err
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("gateway_error");
+                        let err_msg = err
+                            .get("message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("OpenUI Gateway returned an error.");
+                        let _ = app_handle.emit(
+                            &event_name,
+                            json!({
+                                "kind": "error",
+                                "errorType": err_type,
+                                "message": err_msg,
+                            }),
+                        );
+                        cancelled = true;
+                        break;
+                    }
+
+                    if let Some(delta) = parsed
+                        .get("choices")
+                        .and_then(|c| c.get(0))
+                        .and_then(|c| c.get("delta"))
+                    {
+                        if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
+                            assistant_content.push_str(text);
+                            let _ = app_handle.emit(
+                                &event_name,
+                                json!({ "kind": "chunk", "data": parsed }),
+                            );
+                        }
+
+                        if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                            for tc in tcs {
+                                let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0)
+                                    as usize;
+                                let entry = tool_calls_map.entry(idx).or_default();
+                                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                                    entry.id.push_str(id);
+                                }
+                                if let Some(f) = tc.get("function") {
+                                    if let Some(name) = f.get("name").and_then(|v| v.as_str()) {
+                                        entry.name.push_str(name);
+                                    }
+                                    if let Some(args) = f.get("arguments").and_then(|v| v.as_str())
+                                    {
+                                        entry.arguments.push_str(args);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if cancelled {
+                break 'rounds;
+            }
+
+            if tool_calls_map.is_empty() {
+                let final_msg = json!({
+                    "role": "assistant",
+                    "content": assistant_content,
+                });
+                turn_messages.push(final_msg);
+                completed_ok = true;
+                break 'rounds;
+            }
+
+            // Execute tool calls in index order, append assistant + tool results, and continue loop.
+            let mut ordered: Vec<(usize, PendingToolCall)> = tool_calls_map.into_iter().collect();
+            ordered.sort_by_key(|(idx, _)| *idx);
+
+            let tool_calls_json: Vec<Value> = ordered
+                .iter()
+                .map(|(_, tc)| {
+                    json!({
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": tc.arguments,
+                        }
+                    })
+                })
+                .collect();
+
+            let assistant_tc_msg = json!({
+                "role": "assistant",
+                "content": if assistant_content.is_empty() { Value::Null } else { Value::String(assistant_content) },
+                "tool_calls": tool_calls_json,
+            });
+            conversation.push(assistant_tc_msg.clone());
+            turn_messages.push(assistant_tc_msg);
+
+            for (_, tc) in ordered {
+                let output = run_tool(
+                    &tc.name,
+                    &tc.arguments,
+                    snapshot.as_ref(),
+                    repo_root.as_deref(),
+                );
+                let tool_msg = json!({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": output,
+                });
+                conversation.push(tool_msg.clone());
+                turn_messages.push(tool_msg);
+            }
+        }
+
+        if completed_ok {
+            if let Ok(write_db) = Database::new() {
+                let _ = write_db.append_openui_messages(&thread_id, &turn_messages);
+            }
+        }
+
+        streams.remove(&request_id);
+        let _ = app_handle.emit(&event_name, json!({ "kind": "done" }));
+    });
+
+    Ok(())
+}
+
+/// Extract Gateway `error.type` and exact `error.message` verbatim (never
+/// overriding billing/rate refusal messages with generic HTTP status text).
+fn parse_gateway_error(body: &str, status: u16) -> (String, String) {
+    if let Ok(val) = serde_json::from_str::<Value>(body) {
+        if let Some(err) = val.get("error") {
+            let err_type = err
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("gateway_error")
+                .to_string();
+            if let Some(msg) = err.get("message").and_then(|v| v.as_str()) {
+                return (err_type, msg.to_string());
+            }
+        }
+    }
+    let fallback = if body.trim().is_empty() {
+        format!("OpenUI Gateway returned HTTP {status}.")
+    } else {
+        body.trim().chars().take(400).collect()
+    };
+    ("gateway_error".to_string(), fallback)
+}

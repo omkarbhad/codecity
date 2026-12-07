@@ -4,7 +4,7 @@ import { useRef, useEffect, useMemo, useState, useCallback, type ReactNode } fro
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { DropdownMenu } from "radix-ui"
-import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, CheckIcon, ArrowUpRightIcon, XIcon, NetworkIcon, BoxIcon, FileCodeIcon, ListFilterIcon, FolderIcon, FolderTreeIcon, GitCommitHorizontalIcon, LayersIcon, LayoutGridIcon, WaypointsIcon, SearchIcon, ShieldCheckIcon, SettingsIcon, PanelLeftIcon, PaletteIcon, CircleHelpIcon, TriangleAlertIcon, RobotIcon } from "@/components/ui/icons"
+import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, CheckIcon, ArrowUpRightIcon, XIcon, NetworkIcon, BoxIcon, FileCodeIcon, ListFilterIcon, FolderIcon, FolderTreeIcon, GitCommitHorizontalIcon, LayersIcon, LayoutGridIcon, WaypointsIcon, SearchIcon, ShieldCheckIcon, SettingsIcon, PanelLeftIcon, PaletteIcon, CircleHelpIcon, TriangleAlertIcon, RobotIcon, SparkleIcon } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
 import { cn } from "@codecity/ui/lib/utils"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
@@ -24,6 +24,7 @@ import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { CommitTimeline } from "./commit-timeline"
 import { AgentsPanel } from "./agents-panel"
+import { AssistantPanel } from "./assistant-panel"
 import { useAgentActivity } from "./use-agent-activity"
 import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
 import { LogoMark } from "@/components/logo"
@@ -654,7 +655,13 @@ function ToolbarMenu<K extends string>({
   )
 }
 
-function CanvasToolbar() {
+function CanvasToolbar({
+  assistantOpen,
+  onToggleAssistant,
+}: {
+  assistantOpen: boolean
+  onToggleAssistant: () => void
+}) {
   const visualizationMode = useCityStore((s) => s.visualizationMode)
   const setMode = useCityStore((s) => s.setMode)
   const layoutMode = useCityStore((s) => s.layoutMode)
@@ -695,6 +702,17 @@ function CanvasToolbar() {
           <span className="hidden @[760px]:inline">Agents</span>
           {workingAgents > 0 && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />}
         </button>
+        <button
+          type="button"
+          onClick={onToggleAssistant}
+          aria-pressed={assistantOpen}
+          title="CodeCity Assistant (⌘J)"
+          aria-label="CodeCity Assistant"
+          className="cc-seg-btn gap-1.5 px-2.5"
+        >
+          <AppIcon icon={SparkleIcon} active={assistantOpen} />
+          <span className="hidden @[820px]:inline">Assistant</span>
+        </button>
       </div>
     </div>
   )
@@ -709,6 +727,9 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
   const [helpOpen, setHelpOpen] = useState(false)
   const [primaryWidth, setPrimaryWidth] = useState(260)
   const [secondaryWidth, setSecondaryWidth] = useState(280)
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const [assistantExpanded, setAssistantExpanded] = useState(false)
+  const [assistantWidth, setAssistantWidth] = useState(400)
   const selectedFile = useCityStore((s) => s.selectedFile)
 
   // Security scan state
@@ -753,6 +774,7 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
       setSecurityOpen(false)
       return
     }
+    setAssistantOpen(false)
     setSecurityOpen(true)
     void runSecurityScan()
   }, [securityOpen, runSecurityScan])
@@ -799,6 +821,7 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
         if (key === ",") { e.preventDefault(); handleViewChange("settings"); return }
         if (key === "b") { e.preventDefault(); setActiveView((prev) => (prev ? null : "home")); return }
+        if (key === "j") { e.preventDefault(); setAssistantOpen((prev) => !prev); return }
       }
       if (isTypingTarget(e)) return
       if (e.key === "/") {
@@ -821,10 +844,20 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
   }, [handleViewChange, openSearch])
 
   const showSecurityPanel = securityOpen && canScan
-  const rightOpen = showSecurityPanel || Boolean(selectedFile)
+  const showDockedAssistant = assistantOpen && !assistantExpanded
+  const rightOpen = showDockedAssistant || showSecurityPanel || Boolean(selectedFile)
+  const clampAssistant = useCallback(
+    (w: number) => {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1280
+      const other = activeView ? primaryWidth : 92
+      const maxForViewport = Math.max(320, vw - other - MIN_CANVAS - 24)
+      setAssistantWidth(Math.min(580, maxForViewport, Math.max(320, w)))
+    },
+    [activeView, primaryWidth]
+  )
   const clampPrimary = useCallback(
-    (w: number) => setPrimaryWidth(clampPanel(w, rightOpen ? secondaryWidth : 0)),
-    [rightOpen, secondaryWidth]
+    (w: number) => setPrimaryWidth(clampPanel(w, rightOpen ? (showDockedAssistant ? assistantWidth : secondaryWidth) : 0)),
+    [assistantWidth, rightOpen, secondaryWidth, showDockedAssistant]
   )
   const clampSecondary = useCallback(
     (w: number) => setSecondaryWidth(clampPanel(w, activeView ? primaryWidth : 92)),
@@ -895,18 +928,49 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
             <div className="@container flex min-w-0 flex-1 flex-col overflow-hidden">
               <EditorTabStrip />
               <div className="relative flex-1 overflow-hidden">
-                <CanvasToolbar />
+                <CanvasToolbar
+                  assistantOpen={assistantOpen}
+                  onToggleAssistant={() => setAssistantOpen((v) => !v)}
+                />
                 {children}
                 <CityTooltip snapshot={snapshot} />
                 <EditorPane />
+                {assistantOpen && assistantExpanded && (
+                  <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
+                    <AssistantPanel
+                      projectId={projectId}
+                      projectName={projectName}
+                      expanded
+                      onToggleExpand={() => setAssistantExpanded(false)}
+                      onClose={() => {
+                        setAssistantOpen(false)
+                        setAssistantExpanded(false)
+                      }}
+                      onRunSecurityScan={canScan ? handleSecurityClick : undefined}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* File details; the security report takes this slot while open */}
-            {!showSecurityPanel && (
+            {/* Right-hand panel slot: Assistant (docked), Security, or File Details */}
+            {showDockedAssistant ? (
+              <>
+                <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} />
+                <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden md:flex">
+                  <AssistantPanel
+                    projectId={projectId}
+                    projectName={projectName}
+                    expanded={false}
+                    onToggleExpand={() => setAssistantExpanded(true)}
+                    onClose={() => setAssistantOpen(false)}
+                    onRunSecurityScan={canScan ? handleSecurityClick : undefined}
+                  />
+                </div>
+              </>
+            ) : !showSecurityPanel ? (
               <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={clampSecondary} />
-            )}
-            {showSecurityPanel && (
+            ) : (
               <>
                 <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} />
                 <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden md:flex">

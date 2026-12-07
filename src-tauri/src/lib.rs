@@ -10,10 +10,12 @@ use codecity_core::{
 pub mod analysis;
 mod agents;
 mod files;
+mod openui;
 
 pub struct AppState {
     db: analysis::Database,
     app_handle: AppHandle,
+    openui_streams: openui::ActiveStreams,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,6 +200,39 @@ struct ScanIdParams {
 struct ParseFileParams {
     path: String,
     content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiKeyParams {
+    api_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiCreateThreadParams {
+    project_id: String,
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiUpdateThreadParams {
+    thread_id: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiThreadIdParams {
+    thread_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiCancelParams {
+    request_id: String,
 }
 
 #[tauri::command]
@@ -582,6 +617,85 @@ async fn dispatch_rpc(
             let params: ScanIdParams = parse_params(params)?;
             analysis::cancel_security_scan(&params.scan_id);
             Ok(Value::Null)
+        }
+
+        // OpenUI Assistant (Gateway proxy + SQLite threads)
+        "openui.status" => Ok(json!({
+            "configured": state.db.thesys_api_key().is_some(),
+            "keySource": state.db.thesys_key_source(),
+            "defaultModel": openui::DEFAULT_MODEL,
+            "models": openui::ALLOWED_MODELS,
+        })),
+        "openui.setKey" => {
+            let params: OpenUiKeyParams = parse_params(params)?;
+            state
+                .db
+                .set_thesys_api_key(&params.api_key)
+                .map_err(internal_error)?;
+            Ok(json!({ "configured": true, "keySource": "keychain" }))
+        }
+        "openui.clearKey" => {
+            state.db.clear_thesys_api_key().map_err(internal_error)?;
+            Ok(json!({
+                "configured": state.db.thesys_api_key().is_some(),
+                "keySource": state.db.thesys_key_source(),
+            }))
+        }
+        "openui.threads.list" => {
+            let params: ProjectIdParams = parse_params(params)?;
+            let threads = state
+                .db
+                .list_openui_threads(&params.project_id)
+                .map_err(internal_error)?;
+            to_value(threads)
+        }
+        "openui.threads.create" => {
+            let params: OpenUiCreateThreadParams = parse_params(params)?;
+            let thread = state
+                .db
+                .create_openui_thread(&params.project_id, &params.title)
+                .map_err(internal_error)?;
+            to_value(thread)
+        }
+        "openui.threads.update" => {
+            let params: OpenUiUpdateThreadParams = parse_params(params)?;
+            let thread = state
+                .db
+                .update_openui_thread(&params.thread_id, &params.title)
+                .map_err(internal_error)?;
+            to_value(thread)
+        }
+        "openui.threads.delete" => {
+            let params: OpenUiThreadIdParams = parse_params(params)?;
+            state
+                .db
+                .delete_openui_thread(&params.thread_id)
+                .map_err(internal_error)?;
+            Ok(Value::Null)
+        }
+        "openui.threads.messages" => {
+            let params: OpenUiThreadIdParams = parse_params(params)?;
+            let messages = state
+                .db
+                .get_openui_messages(&params.thread_id)
+                .map_err(internal_error)?;
+            to_value(messages)
+        }
+        "openui.chat" => {
+            let params: openui::ChatRequestParams = parse_params(params)?;
+            openui::spawn_chat_stream(
+                app_handle.clone(),
+                &state.db,
+                state.openui_streams.clone(),
+                params,
+            )
+            .map_err(internal_error)?;
+            Ok(json!({ "started": true }))
+        }
+        "openui.cancel" => {
+            let params: OpenUiCancelParams = parse_params(params)?;
+            let cancelled = state.openui_streams.cancel(&params.request_id);
+            Ok(json!({ "cancelled": cancelled }))
         }
 
         _ => Err(JsonRpcError {
@@ -1060,7 +1174,11 @@ pub fn run() {
                 Err(error) => log::warn!("Could not reap interrupted jobs: {error}"),
             }
             let handle = app.handle().clone();
-            app.manage(AppState { db, app_handle: handle.clone() });
+            app.manage(AppState {
+                db,
+                app_handle: handle.clone(),
+                openui_streams: openui::ActiveStreams::default(),
+            });
             if let Ok(cwd) = std::env::current_dir() {
                 open_files(&handle, paths_from_args(std::env::args(), &cwd));
             }

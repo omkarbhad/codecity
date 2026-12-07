@@ -149,7 +149,7 @@
   },
   "plugins": {
     "shell": {
-      "open": "^https://github\\.com/.*"
+      "open": "^https://.*"
     },
     "updater": {
       "endpoints": [
