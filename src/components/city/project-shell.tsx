@@ -40,7 +40,7 @@ import { HelpDialog } from "./help-dialog"
 import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
-import { LogoMark } from "@/components/logo"
+import { ProjectIcon } from "@/components/project-icon"
 import { Counter } from "@/components/base/badges/counter"
 import { Kbd } from "@/components/base/kbd/kbd"
 import {
@@ -521,7 +521,7 @@ export function ProjectShell({
           title="All projects"
           className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[12.5px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
         >
-          <LogoMark className="size-4 shrink-0" />
+          <ProjectIcon name={projectName} className="size-[18px]" />
           <span className="max-w-[140px] truncate">{projectName}</span>
         </Link>
 

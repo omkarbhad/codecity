@@ -18,6 +18,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
+import { LogoMark } from "@/components/logo"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
@@ -145,7 +146,7 @@ export function EditorTabStrip({ embedded = false }: { embedded?: boolean }) {
       )}
     >
       <button type="button" role="tab" aria-selected={active === null} onClick={() => activate(null)} className={cn(tabClass(active === null), "pr-2.5")}>
-        <AppIcon icon={Building2Icon} className="size-4" active={active === null} />
+        <LogoMark className="size-4 rounded-[4px]" />
         City
       </button>
       <span className="mx-1.5 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />

@@ -34,6 +34,7 @@ import {
 import { UpdateButton } from "@/components/dashboard/update-button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
+import { ProjectIcon } from "@/components/project-icon"
 import { SidebarFrameNav, ThemeToggle, TRAFFIC_LIGHTS_HEIGHT, useReserveTrafficLights } from "@/components/window-frame"
 
 export function AppSidebar({
@@ -291,7 +292,7 @@ export function AppSidebar({
                     className="group h-[30px] rounded-[6px] text-[13px] text-[var(--cream-dark)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)]"
                   >
                     <Link href={`/project?id=${encodeURIComponent(project.id)}`}>
-                      <AppIcon icon={Building2Icon} className="size-3.5 shrink-0 text-[var(--muted)] group-hover:text-[var(--cream)]" />
+                      <ProjectIcon name={repo} className="size-4 shrink-0" />
                       <span className="truncate">
                         {owner && <span className="text-[var(--muted)]">{owner}/</span>}
                         <span className="text-[var(--cream)]">{repo}</span>
