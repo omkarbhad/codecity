@@ -89,6 +89,8 @@
         "ext": [
           "json",
           "jsonc",
+          "jsonl",
+          "ndjson",
           "html",
           "htm",
           "svg",

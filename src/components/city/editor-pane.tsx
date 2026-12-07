@@ -16,6 +16,7 @@ import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
 import { JsonViewer } from "./json-viewer"
+import { JsonlViewer } from "./jsonl-viewer"
 import { MarkdownPreview } from "./markdown-preview"
 import { MediaViewer } from "./media-viewer"
 import { MermaidDiagram } from "./mermaid-diagram"
@@ -326,10 +327,10 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         {hasPreview && (
           <div className="cc-seg" role="group" aria-label="File view mode">
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => { setPreview(true); setView(null) }}>
-              {kind === "json" ? "Viewer" : "Preview"}
+              {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
             </button>
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
-              {kind === "json" ? "Text" : editable ? "Edit" : "Source"}
+              {kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
             </button>
           </div>
         )}
@@ -407,6 +408,10 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
           <MarkdownPreview source={tab.content} mdx={kind === "mdx"} />
         ) : preview && kind === "mermaid" ? (
           <MermaidDiagram code={tab.content} variant="standalone" />
+        ) : preview && kind === "jsonl" ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <JsonlViewer source={tab.content} />
+          </div>
         ) : preview && kind === "json" ? (
           <JsonViewer source={tab.content} editable={editable} onChange={(val) => edit(tab.path, val)} />
         ) : preview && (kind === "webpage" || kind === "svg") ? (
