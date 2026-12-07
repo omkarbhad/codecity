@@ -169,7 +169,7 @@ export function Button({
     >
       {Leading ? <Leading className={cx(styles.icon[size], directionalIconClass(Leading))} aria-hidden /> : null}
       {!iconOnly && children !== undefined && children !== null && (
-        <span className={styles.label[size]}>{children}</span>
+        <span className={cx("inline-flex items-center gap-1.5", styles.label[size])}>{children}</span>
       )}
       {!iconOnly && Trailing ? (
         <Trailing className={cx(styles.icon[size], directionalIconClass(Trailing))} aria-hidden />
@@ -204,7 +204,7 @@ export function ButtonLink({
     >
       {Leading ? <Leading className={cx(styles.icon[size], directionalIconClass(Leading))} aria-hidden /> : null}
       {!iconOnly && children !== undefined && children !== null && (
-        <span className={styles.label[size]}>{children}</span>
+        <span className={cx("inline-flex items-center gap-1.5", styles.label[size])}>{children}</span>
       )}
       {!iconOnly && Trailing ? (
         <Trailing className={cx(styles.icon[size], directionalIconClass(Trailing))} aria-hidden />

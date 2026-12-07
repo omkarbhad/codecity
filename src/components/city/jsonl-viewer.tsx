@@ -230,8 +230,8 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       {/* Toolbar */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep) px-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep) px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <SegmentedControl
             aria-label="JSONL layout"
             variant="solid"
@@ -241,29 +241,33 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
               if (first === "split" || first === "table") setMode(first)
             }}
           >
-            <SegmentedControlItem id="split" className="h-6 px-2.5 text-[11.5px]">
+            <SegmentedControlItem id="split" className="h-6 px-2 text-[11.5px]">
               Records
             </SegmentedControlItem>
-            <SegmentedControlItem id="table" className="h-6 px-2.5 text-[11.5px]">
+            <SegmentedControlItem id="table" className="h-6 px-2 text-[11.5px]">
               Table
             </SegmentedControlItem>
           </SegmentedControl>
 
           <SearchField
             aria-label="Filter JSONL records"
-            placeholder="Filter records…"
+            placeholder="Filter…"
             size="small"
             shape="pill"
             value={query}
             onChange={setQuery}
-            className="w-[196px] max-w-[35vw]"
+            className="min-w-[100px] max-w-[180px] flex-1"
             fieldClassName="!h-7 !text-[11.5px]"
           />
 
-          <Counter color="neutral" className="shrink-0">
+          <Counter
+            color="neutral"
+            className="shrink-0"
+            title={`${filtered.length.toLocaleString()} of ${parsed.records.length.toLocaleString()} records`}
+          >
             {filtered.length === parsed.records.length
-              ? `${parsed.records.length.toLocaleString()} records`
-              : `${filtered.length.toLocaleString()} / ${parsed.records.length.toLocaleString()}`}
+              ? parsed.records.length.toLocaleString()
+              : `${filtered.length.toLocaleString()}/${parsed.records.length.toLocaleString()}`}
           </Counter>
 
           {parsed.errorCount > 0 && (

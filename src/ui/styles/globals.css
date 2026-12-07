@@ -148,13 +148,6 @@
   --color-success: #22c55e;
   --color-success-foreground: #052e16;
 
-  /* Soft block corners */
-  --radius-xs: 6px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 16px;
-
   /* ── District palette (3D city) — kept vibrant for clarity ── */
   --district-cyan: #00e5ff;
   --district-green: #00e676;
@@ -488,10 +481,16 @@
   color: var(--lime-dark);
 }
 
-/* Selected building label: lime with near-white text is 3.8:1 in light mode, so use the dark lime there. */
+/* Selected building label: crisp high-contrast neutral pill so every colored file icon stays legible. */
+.cc-label-selected {
+  background-color: #fafafa !important;
+  color: #0a0a0a !important;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
 :root[data-theme="light"] .cc-label-selected {
-  background-color: var(--lime-dark);
-  color: #ffffff;
+  background-color: #0a0a0a !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 /* Fenced code blocks in Markdown never inherit inline-code pill styles. */

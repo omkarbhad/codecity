@@ -35,11 +35,12 @@ export function SettingsPanel() {
   const setIndentGuides = useSettings((s) => s.setIndentGuides)
 
   return (
-    <div className="flex-1 overflow-y-auto px-3 py-2 scroll-thin">
+    <div className="flex-1 overflow-y-auto px-3 pt-2 pb-5 scroll-thin">
       <section className="mb-5">
         <SectionLabel>Appearance</SectionLabel>
         <SegmentedControl
           aria-label="Appearance"
+          variant="solid"
           selectedKeys={new Set([appearance])}
           onSelectionChange={(keys) => {
             const first = [...keys][0]
