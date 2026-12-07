@@ -13,6 +13,8 @@ import {
 import { AppIcon } from "@/components/ui/app-icon"
 import { cn } from "@codecity/ui/lib/utils"
 import { Counter } from "@/components/base/badges/counter"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { SearchField } from "@/components/base/search-field/search-field"
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -247,27 +249,16 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
             </SegmentedControlItem>
           </SegmentedControl>
 
-          <div className="relative w-[190px] max-w-[35vw]">
-            <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-(--muted)" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter records…"
-              aria-label="Filter JSONL records"
-              className="h-6 w-full rounded-md border border-(--border-pixel) bg-(--bg-card) pl-6 pr-6 text-[11.5px] text-(--cream) outline-none placeholder:text-(--muted) focus:border-(--border-light) [&::-webkit-search-cancel-button]:hidden"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear filter"
-                className="absolute right-1 top-1/2 -translate-y-1/2 text-(--muted) hover:text-(--cream)"
-              >
-                <AppIcon icon={XIcon} className="size-3" />
-              </button>
-            )}
-          </div>
+          <SearchField
+            aria-label="Filter JSONL records"
+            placeholder="Filter records…"
+            size="small"
+            shape="pill"
+            value={query}
+            onChange={setQuery}
+            className="w-[196px] max-w-[35vw]"
+            fieldClassName="!h-7 !text-[11.5px]"
+          />
 
           <Counter color="neutral" className="shrink-0">
             {filtered.length === parsed.records.length
@@ -321,8 +312,10 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
 
           {activeRecord && (
-            <button
+            <BuiButton
               type="button"
+              variant="secondary"
+              size="xs"
               onClick={() =>
                 copyText(
                   "record",
@@ -331,24 +324,26 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                     : JSON.stringify(activeRecord.value, null, 2)
                 )
               }
-              className="inline-flex h-6 items-center gap-1 rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 text-[11px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
+              className="gap-1"
             >
               <AppIcon icon={copied === "record" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "record" && "text-(--sev-ok)")} />
               {copied === "record" ? "Copied" : "Copy record"}
-            </button>
+            </BuiButton>
           )}
 
-          <button
+          <BuiButton
             type="button"
+            variant="secondary"
+            size="xs"
             onClick={() => {
               const valid = filtered.filter((r) => !r.error).map((r) => r.value)
               copyText("array", JSON.stringify(valid, null, 2))
             }}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 text-[11px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
+            className="gap-1"
           >
             <AppIcon icon={copied === "array" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "array" && "text-(--sev-ok)")} />
             {copied === "array" ? "Copied" : "Copy as JSON[]"}
-          </button>
+          </BuiButton>
         </div>
       </div>
 

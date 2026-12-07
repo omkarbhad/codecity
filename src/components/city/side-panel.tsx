@@ -17,7 +17,9 @@ import {
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
 import { Counter } from "@/components/base/badges/counter"
+import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
+import { Button as BuiButton, ButtonLink as BuiButtonLink } from "@/components/base/buttons/button"
 import { FileIcon } from "./file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import type { CitySnapshot } from "@/lib/types/city"
@@ -259,43 +261,52 @@ export function SidePanel({ snapshot }: SidePanelProps) {
           {/* Primary action row */}
           <div className="flex items-center gap-1.5">
             {isViewingInEditor ? (
-              <button
+              <BuiButton
                 type="button"
+                variant="primary"
+                size="small"
                 onClick={() => activateTab(null)}
-                className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) text-[12.5px] font-medium text-(--cream) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) active:translate-y-px"
+                className="min-w-0 flex-1 gap-1.5"
               >
-                <AppIcon icon={BoxIcon} className="size-3.5 text-(--muted)" />
+                <AppIcon icon={BoxIcon} className="size-3.5" />
                 Focus in 3D City
-              </button>
+              </BuiButton>
             ) : (
-              <button
+              <BuiButton
                 type="button"
+                variant="primary"
+                size="small"
                 onClick={() => openCodeViewer(file.path)}
-                className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) text-[12.5px] font-medium text-(--cream) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) active:translate-y-px"
+                className="min-w-0 flex-1 gap-1.5"
               >
-                <AppIcon icon={CodeXmlIcon} className="size-3.5 text-(--muted)" />
+                <AppIcon icon={CodeXmlIcon} className="size-3.5" />
                 Open file
-              </button>
+              </BuiButton>
             )}
-            <button
+            <BuiButton
+              type="button"
+              variant="secondary"
+              size="small"
               onClick={handleCopyPath}
               aria-label="Copy file path"
               title={copied ? "Copied" : "Copy path"}
-              className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-(--border-pixel) bg-(--bg-card) text-(--muted) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) hover:text-(--cream)"
+              className="size-8 shrink-0 px-0"
             >
               <AppIcon icon={copied ? CheckIcon : CopyIcon} className={`size-3.5 ${copied ? "text-(--sev-ok)" : ""}`} />
-            </button>
+            </BuiButton>
             {githubUrl && (
-              <a
+              <BuiButtonLink
+                variant="secondary"
+                size="small"
                 href={githubUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Open on GitHub"
                 aria-label="Open file on GitHub"
-                className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-(--border-pixel) bg-(--bg-card) text-(--muted) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) hover:text-(--cream)"
+                className="size-8 shrink-0 px-0"
               >
                 <AppIcon icon={GithubIcon} className="size-3.5" />
-              </a>
+              </BuiButtonLink>
             )}
           </div>
 
@@ -313,11 +324,17 @@ export function SidePanel({ snapshot }: SidePanelProps) {
                 <span className="text-[11px] font-medium text-(--muted)">Complexity</span>
                 <StatusDot color={cplxDotColor} halo={false} />
               </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
+              <div className="mt-1 flex items-center gap-1.5">
                 <span className={`font-mono text-[17px] font-semibold tabular-nums leading-none ${cplxColorClass}`}>
                   {file.complexity}
                 </span>
-                <span className="text-[11px] text-(--muted)">{cplxLabel}</span>
+                <Chip
+                  variant="caption"
+                  color={cplxTone === "ok" ? "lime" : cplxTone === "med" ? "orange" : "rose"}
+                  className="py-0 text-[10px]"
+                >
+                  {cplxLabel}
+                </Chip>
               </div>
             </div>
 

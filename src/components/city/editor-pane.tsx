@@ -12,6 +12,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@codecity/ui/components/button"
 import { Input } from "@codecity/ui/components/input"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Breadcrumb, BreadcrumbItem } from "@/components/base/breadcrumb/breadcrumb"
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -287,22 +289,18 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
     <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
       {/* Breadcrumb bar: project > folder > file, then view mode, save state, and actions */}
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-(--border-pixel) bg-(--bg) pl-3.5 pr-2.5">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[12px] text-(--muted)" title={tab.path}>
-          {projectName && (
-            <>
-              <span className="shrink-0 text-(--muted)">{projectName}</span>
-              <span className="shrink-0 text-(--dim)">›</span>
-            </>
-          )}
-          {folders.map((folder, idx) => (
-            <span key={`${folder}-${idx}`} className="flex min-w-0 shrink items-center gap-1.5">
-              <span className="truncate">{folder}</span>
-              <span className="shrink-0 text-(--dim)">›</span>
-            </span>
-          ))}
-          <FileIcon name={baseName(tab.path)} className="!size-3.5 shrink-0" />
-          <span className="shrink-0 font-medium text-(--cream)">{baseName(tab.path)}</span>
-        </span>
+        <div className="min-w-0 flex-1 overflow-hidden" title={tab.path}>
+          <Breadcrumb aria-label="File path">
+            {projectName && <BreadcrumbItem>{projectName}</BreadcrumbItem>}
+            {folders.map((folder, idx) => (
+              <BreadcrumbItem key={`${folder}-${idx}`}>{folder}</BreadcrumbItem>
+            ))}
+            <BreadcrumbItem current>
+              <FileIcon name={baseName(tab.path)} className="!size-3.5 shrink-0" />
+              <span className="truncate">{baseName(tab.path)}</span>
+            </BreadcrumbItem>
+          </Breadcrumb>
+        </div>
 
         {saveError && (
           <span className="flex max-w-[280px] items-center gap-1.5 truncate rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11.5px] text-(--sev-high)" title={saveError}>
@@ -318,9 +316,9 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         )}
         {/* Saved is a quiet note; only unsaved changes get a button */}
         {editable && (dirty || saving ? (
-          <Button size="xs" disabled={saving} onClick={() => void doSave()} title="Save (⌘S)">
+          <BuiButton variant="primary" size="xs" disabled={saving} onClick={() => void doSave()} title="Save (⌘S)">
             {saving ? "Saving…" : "Save"}
-          </Button>
+          </BuiButton>
         ) : (
           <span className="flex shrink-0 items-center gap-1 text-[12px] text-(--muted)">
             <AppIcon icon={CheckIcon} className="size-3.5" />
