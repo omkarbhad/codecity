@@ -297,7 +297,7 @@ export const GhostlyAgentTurn = memo(function GhostlyAgentTurn({
                 onAction={onAction}
               />
             ) : (
-              <MarkdownPreview source={turn.content} />
+              <MarkdownPreview source={turn.content} compact />
             )}
           </div>
         ) : failed ? (
