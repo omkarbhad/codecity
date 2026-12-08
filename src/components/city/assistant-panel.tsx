@@ -1089,7 +1089,7 @@ export function AssistantPanel({
       {desktop && (
         <BuiButton
           variant="quiet"
-          size="xs"
+          size="small"
           iconOnly
           leadingIcon={PulseIcon}
           onClick={() => {
@@ -1104,7 +1104,7 @@ export function AssistantPanel({
       )}
       <BuiButton
         variant="quiet"
-        size="xs"
+        size="small"
         iconOnly
         leadingIcon={expanded ? CollapseIcon : ExpandIcon}
         onClick={onToggleExpand}
@@ -1113,7 +1113,7 @@ export function AssistantPanel({
       />
       <BuiButton
         variant="quiet"
-        size="xs"
+        size="small"
         iconOnly
         leadingIcon={XIcon}
         onClick={onClose}
@@ -1159,7 +1159,7 @@ export function AssistantPanel({
             </div>
             <BuiButton
               variant="quiet"
-              size="xs"
+              size="small"
               iconOnly
               leadingIcon={XIcon}
               aria-label="Close provider settings"

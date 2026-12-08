@@ -78,7 +78,7 @@ export function AssistantTrace({
         <div className="flex items-center gap-0.5">
           <Button
             variant="quiet"
-            size="xs"
+            size="small"
             iconOnly
             leadingIcon={Trash2Icon}
             aria-label="Clear trace"
@@ -91,7 +91,7 @@ export function AssistantTrace({
           {onClose && (
             <Button
               variant="quiet"
-              size="xs"
+              size="small"
               iconOnly
               leadingIcon={XIcon}
               aria-label="Close trace"
