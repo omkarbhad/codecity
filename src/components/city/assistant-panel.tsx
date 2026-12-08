@@ -1,23 +1,26 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import {
-  AgentInterface,
-  ToolLabelsProvider,
-  openAIMessageFormat,
-  type ChatLLM,
-  type ChatStorage,
-  type Thread,
-} from "@openuidev/react-ui"
+import { ThemeProvider } from "@openuidev/react-ui"
 import { BuiltinActionType, type ActionEvent } from "@openuidev/react-lang"
 import { listen } from "@tauri-apps/api/event"
 import { open as openExternal } from "@tauri-apps/plugin-shell"
 import {
+  RiArrowDownLine,
+  RiArrowUpLine,
+  RiChat3Line,
+  RiDeleteBin6Line,
+  RiEditBoxLine,
+  RiHistoryLine,
+  RiSparkling2Line,
+  RiStopFill,
+} from "@remixicon/react"
+import {
   ArrowUpRightIcon,
   CollapseIcon,
   ExpandIcon,
-  RefreshCwIcon,
   PulseIcon,
+  RefreshCwIcon,
   SparkleIcon,
   XIcon,
 } from "@/components/ui/icons"
@@ -28,7 +31,11 @@ import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { AssistantTrace } from "./assistant-trace"
-import { library } from "@/lib/openui"
+import {
+  GhostlyAgentTurn,
+  type AgentToolStep,
+  type AgentTurnData,
+} from "./ghostly-agent-turn"
 import { codecityDark, codecityLight } from "@/lib/openui-theme"
 import { useResolvedTheme } from "@/lib/settings"
 import {
@@ -43,7 +50,6 @@ import {
   listOpenUiThreads,
   setOpenUiConfig,
   startOpenUiChat,
-  updateOpenUiThread,
   type OpenUiStatus,
   type OpenUiTraceEvent,
 } from "@/lib/tauri"
@@ -60,6 +66,12 @@ interface OpenUiChunkEvent {
   name?: string
   errorType?: string
   message?: string
+}
+
+interface ThreadItem {
+  id: string
+  title: string
+  createdAt: number
 }
 
 interface ProviderPreset {
@@ -138,164 +150,24 @@ const PRESETS: ProviderPreset[] = [
   },
 ]
 
-/**
- * Stream adapter for the desktop backend. The Rust side emits one JSON event per line
- * (text deltas, tool start, tool result, done); this maps them onto the AG-UI events
- * OpenUI renders, so tool calls show up in the timeline with their real results and
- * each round of text after a tool call becomes its own segment.
- */
-type StreamEvent = Record<string, unknown> & { type: string }
-const codecityStreamProtocol = {
-  async *parse(response: Response): AsyncGenerator<StreamEvent> {
-    const reader = response.body?.getReader()
-    if (!reader) return
-    const decoder = new TextDecoder()
-    let buffer = ""
-    let messageId = crypto.randomUUID()
-    let textOpen = false
-
-    const endText = function* () {
-      if (textOpen) {
-        yield { type: "TEXT_MESSAGE_END", messageId }
-        textOpen = false
-        messageId = crypto.randomUUID()
-      }
-    }
-
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let nl: number
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, nl).trim()
-        buffer = buffer.slice(nl + 1)
-        if (!line) continue
-        let ev: OpenUiChunkEvent
-        try {
-          ev = JSON.parse(line) as OpenUiChunkEvent
-        } catch {
-          continue
-        }
-        if (ev.kind === "chunk") {
-          const content = (ev.data as { choices?: { delta?: { content?: string } }[] })?.choices?.[0]
-            ?.delta?.content
-          if (!content) continue
-          if (!textOpen) {
-            yield { type: "TEXT_MESSAGE_START", messageId, role: "assistant" }
-            textOpen = true
-          }
-          yield { type: "TEXT_MESSAGE_CONTENT", messageId, delta: content }
-        } else if (ev.kind === "tool_start" && ev.id) {
-          yield* endText()
-          yield { type: "TOOL_CALL_START", toolCallId: ev.id, toolCallName: ev.name ?? "tool" }
-          if (ev.arguments) yield { type: "TOOL_CALL_ARGS", toolCallId: ev.id, delta: ev.arguments }
-          yield { type: "TOOL_CALL_END", toolCallId: ev.id }
-        } else if (ev.kind === "tool_result" && ev.id) {
-          yield {
-            type: "TOOL_CALL_RESULT",
-            toolCallId: ev.id,
-            messageId: crypto.randomUUID(),
-            role: "tool",
-            content: ev.content ?? "",
-          }
-        } else if (ev.kind === "done") {
-          yield* endText()
-        }
-      }
-    }
-    yield* endText()
-  },
-} as unknown as ChatLLM["streamProtocol"]
-
-/** Plain-language labels for the codebase tools in the timeline. */
-const TOOL_LABELS = {
-  overview: { running: "Reading the project overview", done: "Read the project overview", failed: "Overview failed" },
-  hubs: { running: "Finding complexity hubs", done: "Found complexity hubs", failed: "Hub search failed" },
-  explain: { running: "Explaining the file", done: "Explained the file", failed: "Explain failed" },
-  get_source: { running: "Reading source", done: "Read source", failed: "Couldn't read source" },
-  find_callers: { running: "Finding callers", done: "Found callers", failed: "Caller search failed" },
-  find_callees: { running: "Finding callees", done: "Found callees", failed: "Callee search failed" },
-  find_path: { running: "Tracing the dependency path", done: "Traced the dependency path", failed: "Path trace failed" },
-  search: { running: "Searching the codebase", done: "Searched the codebase", failed: "Search failed" },
-  list_files: { running: "Listing files", done: "Listed files", failed: "Couldn't list files" },
-  grep: { running: "Searching file contents", done: "Searched file contents", failed: "Content search failed" },
-}
-
 const STARTERS = [
   {
-    displayText: "Map core architecture",
+    label: "Map core architecture",
     prompt: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards.",
   },
   {
-    displayText: "Find top complexity hubs",
+    label: "Find top complexity hubs",
     prompt: "Find the top 6 highest-complexity and highest-fan-in files and render a breakdown chart plus clickable file cards.",
   },
   {
-    displayText: "Trace startup flow",
+    label: "Trace startup flow",
     prompt: "Trace the main application startup flow across files and explain each step visually.",
   },
   {
-    displayText: "Highlight audit risks",
+    label: "Highlight audit risks",
     prompt: "Inspect the largest and most coupled modules and summarize potential maintainability or security hotspots.",
   },
 ]
-
-function extractTitle(firstMessage: { content?: unknown }): string {
-  const c = firstMessage?.content
-  let raw = ""
-  if (typeof c === "string") {
-    raw = c
-  } else if (Array.isArray(c)) {
-    raw = c
-      .map((part) => (typeof part === "object" && part && "text" in part ? String((part as { text?: unknown }).text ?? "") : ""))
-      .join(" ")
-  }
-  const clean = raw.replace(/\s+/g, " ").trim()
-  if (!clean) return "New thread"
-  return clean.length > 52 ? `${clean.slice(0, 51)}…` : clean
-}
-
-function toThread(rec: { id: string; title: string; createdAt: string }): Thread {
-  const ts = Date.parse(rec.createdAt)
-  return {
-    id: rec.id,
-    title: rec.title,
-    createdAt: Number.isNaN(ts) ? Date.now() : ts,
-  }
-}
-
-async function openSafeUrl(url: string) {
-  if (!/^https:\/\//i.test(url)) return
-  if (isTauri()) {
-    await openExternal(url)
-  } else {
-    window.open(url, "_blank", "noopener,noreferrer")
-  }
-}
-
-function guessPresetId(status: OpenUiStatus | null): string {
-  if (!status || !status.configured) return "hermes"
-  if (status.provider === "demo") return "demo"
-  if (status.provider === "gateway") return "gateway"
-  const u = status.baseUrl.toLowerCase()
-  if (u.includes(":8642")) return "hermes"
-  if (u.includes("qwencloudapi.com")) return "qwen-talos"
-  if (u.includes("generativelanguage.googleapis.com")) return "gemini"
-  return "qwen-local"
-}
-
-export interface AssistantPanelProps {
-  projectId?: string
-  projectName: string
-  expanded: boolean
-  onToggleExpand: () => void
-  onClose: () => void
-  onRunSecurityScan?: () => void
-  /** Local interactive demo harness for browser preview & visual QA (no Tauri backend required). */
-  demoMode?: boolean
-  demoUnconfigured?: boolean
-}
 
 const DEMO_TRACE_EVENTS: OpenUiTraceEvent[] = [
   {
@@ -362,6 +234,79 @@ sec = CodeCitySecurityList("Key Audit Notes", [
   { severity: "info", title: "SQLite inspector strictly read-only", path: "src-tauri/src/files.rs", line: 1208, detail: "Uses SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX." }
 ])`
 
+function guessPresetId(status: OpenUiStatus | null): string {
+  if (!status || !status.configured) return "hermes"
+  if (status.provider === "demo") return "demo"
+  if (status.provider === "gateway") return "gateway"
+  const u = status.baseUrl.toLowerCase()
+  if (u.includes(":8642")) return "hermes"
+  if (u.includes("qwencloudapi.com")) return "qwen-talos"
+  if (u.includes("generativelanguage.googleapis.com")) return "gemini"
+  return "qwen-local"
+}
+
+async function openSafeUrl(url: string) {
+  if (!/^https:\/\//i.test(url)) return
+  if (isTauri()) {
+    await openExternal(url)
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer")
+  }
+}
+
+function makeTitle(prompt: string): string {
+  const clean = prompt.replace(/\s+/g, " ").trim()
+  if (!clean) return "New thread"
+  return clean.length > 48 ? `${clean.slice(0, 47)}…` : clean
+}
+
+function messagesToTurns(raw: unknown[]): AgentTurnData[] {
+  const turns: AgentTurnData[] = []
+  let current: AgentTurnData | null = null
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i]
+    if (!item || typeof item !== "object") continue
+    const m = item as Record<string, unknown>
+    const role = String(m.role ?? "")
+    const rawContent = m.content
+    const text =
+      typeof rawContent === "string"
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((p) => (typeof p === "object" && p && "text" in p ? String((p as { text?: unknown }).text ?? "") : ""))
+              .join("")
+          : ""
+    if (role === "user") {
+      if (current) turns.push(current)
+      current = {
+        id: `msg-${i}`,
+        question: text,
+        content: "",
+        status: "done",
+        startedAt: Date.now(),
+        tools: [],
+      }
+    } else if (role === "assistant" && current) {
+      if (text) current.content = current.content ? `${current.content}\n${text}` : text
+    }
+  }
+  if (current) turns.push(current)
+  return turns
+}
+
+export interface AssistantPanelProps {
+  projectId?: string
+  projectName: string
+  expanded: boolean
+  onToggleExpand: () => void
+  onClose: () => void
+  onRunSecurityScan?: () => void
+  /** Local interactive demo harness for browser preview & visual QA (no Tauri backend required). */
+  demoMode?: boolean
+  demoUnconfigured?: boolean
+}
+
 export function AssistantPanel({
   projectId,
   projectName,
@@ -376,6 +321,7 @@ export function AssistantPanel({
   const [selectedModel, setSelectedModel] = useState("hermes-agent")
   const [configOpen, setConfigOpen] = useState(false)
   const [traceOpen, setTraceOpen] = useState(false)
+  const [threadsOpen, setThreadsOpen] = useState(false)
   const [presetId, setPresetId] = useState("hermes")
   const [baseUrlInput, setBaseUrlInput] = useState("http://127.0.0.1:8642/v1")
   const [modelInput, setModelInput] = useState("hermes-agent")
@@ -385,13 +331,69 @@ export function AssistantPanel({
   const [discovering, setDiscovering] = useState(false)
   const [saving, setSaving] = useState(false)
   const [configError, setConfigError] = useState<string | null>(null)
+
+  // Ghostly-style conversation & thread state
+  const [threads, setThreads] = useState<ThreadItem[]>([])
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [turns, setTurns] = useState<AgentTurnData[]>([])
+  const [input, setInput] = useState("")
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [follows, setFollows] = useState(true)
+  const [overflows, setOverflows] = useState(false)
+
+  const activeRequestRef = useRef<{ requestId: string; cancel: () => void } | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const turnRefs = useRef(new Map<string, HTMLElement>())
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const modelRef = useRef(selectedModel)
   modelRef.current = selectedModel
+
+  const demoStoreRef = useRef<{
+    threads: ThreadItem[]
+    turnsByThread: Record<string, AgentTurnData[]>
+  }>({
+    threads: [
+      { id: "demo-t1", title: "Map core architecture", createdAt: Date.now() - 1000 * 60 * 15 },
+      { id: "demo-t2", title: "Audit SQLite reader safety", createdAt: Date.now() - 1000 * 60 * 60 * 2 },
+    ],
+    turnsByThread: {
+      "demo-t1": [
+        {
+          id: "demo-turn-seeded-1",
+          question: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards.",
+          content: DEMO_OPENUI_REPLY,
+          status: "done",
+          startedAt: Date.now() - 1000 * 60 * 15,
+          elapsedMs: 1620,
+          tools: [
+            { id: "t1", name: "overview", args: '{"depth":2}', status: "done" },
+            { id: "t2", name: "hubs", args: '{"limit":6}', status: "done" },
+          ],
+        },
+      ],
+      "demo-t2": [
+        {
+          id: "demo-turn-seeded-2",
+          question: "Is the SQLite inspector strictly read-only?",
+          content:
+            "Yes — `inspect_sqlite` in `src-tauri/src/files.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, caps page size at 200 rows, and validates paths against the project root or OS-opened allowlist.",
+          status: "done",
+          startedAt: Date.now() - 1000 * 60 * 60 * 2,
+          elapsedMs: 940,
+          tools: [{ id: "t3", name: "get_source", args: '{"path":"src-tauri/src/files.rs"}', status: "done" }],
+        },
+      ],
+    },
+  })
 
   const activePreset = useMemo(
     () => PRESETS.find((p) => p.id === presetId) ?? PRESETS[0],
     [presetId]
   )
+  const resolvedTheme = useResolvedTheme()
+  const desktop = demoMode || isTauri()
+  const configured = status?.configured ?? false
+  const busy = turns.some((t) => t.status === "running")
 
   const refreshStatus = useCallback(async () => {
     if (demoMode) {
@@ -421,9 +423,385 @@ export function AssistantPanel({
     setSelectedModel(next.model || next.defaultModel)
   }, [demoMode, demoUnconfigured])
 
+  const loadThreads = useCallback(async () => {
+    if (demoMode) {
+      setThreads([...demoStoreRef.current.threads])
+      return
+    }
+    if (!projectId || !isTauri()) return
+    try {
+      const rows = await listOpenUiThreads(projectId)
+      setThreads(
+        rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          createdAt: Number.isNaN(Date.parse(r.createdAt)) ? Date.now() : Date.parse(r.createdAt),
+        }))
+      )
+    } catch {
+      // ignore
+    }
+  }, [demoMode, projectId])
+
   useEffect(() => {
     void refreshStatus()
   }, [refreshStatus])
+
+  useEffect(() => {
+    if (configured) void loadThreads()
+  }, [configured, loadThreads])
+
+  // Cleanup any in-flight stream on unmount
+  useEffect(() => {
+    return () => {
+      activeRequestRef.current?.cancel()
+    }
+  }, [])
+
+  // Auto-scroll to bottom while following
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (follows) {
+      el.scrollTop = el.scrollHeight
+    }
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setOverflows(fromBottom > 36)
+  }, [turns, follows])
+
+  const syncActiveFromScroll = useCallback(
+    (el: HTMLDivElement) => {
+      if (turns.length === 0) return
+      const threshold = el.scrollTop + 32
+      let idx = 0
+      for (let i = 0; i < turns.length; i++) {
+        const node = turnRefs.current.get(turns[i].id)
+        if (node && node.offsetTop <= threshold) idx = i
+      }
+      setActiveIndex(idx)
+    },
+    [turns]
+  )
+
+  const jumpToTurn = useCallback(
+    (index: number) => {
+      const el = scrollRef.current
+      const target = turns[index]
+      if (!el || !target) return
+      const node = turnRefs.current.get(target.id)
+      setActiveIndex(index)
+      setFollows(false)
+      el.scrollTop = node ? Math.max(0, node.offsetTop - 8) : 0
+      setOverflows(el.scrollHeight - el.scrollTop - el.clientHeight > 36)
+    },
+    [turns]
+  )
+
+  const selectThread = useCallback(
+    async (threadId: string) => {
+      activeRequestRef.current?.cancel()
+      setActiveThreadId(threadId)
+      if (!expanded) setThreadsOpen(false)
+      if (demoMode) {
+        setTurns(demoStoreRef.current.turnsByThread[threadId] ?? [])
+        setFollows(true)
+        return
+      }
+      try {
+        const raw = await getOpenUiMessages(threadId)
+        setTurns(messagesToTurns(raw))
+        setFollows(true)
+      } catch {
+        setTurns([])
+      }
+    },
+    [demoMode, expanded]
+  )
+
+  const startNewChat = useCallback(() => {
+    activeRequestRef.current?.cancel()
+    setActiveThreadId(null)
+    setTurns([])
+    setActiveIndex(0)
+    setFollows(true)
+    setOverflows(false)
+    if (!expanded) setThreadsOpen(false)
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }, [expanded])
+
+  const handleDeleteThread = useCallback(
+    async (id: string) => {
+      if (demoMode) {
+        demoStoreRef.current.threads = demoStoreRef.current.threads.filter((t) => t.id !== id)
+        delete demoStoreRef.current.turnsByThread[id]
+        setThreads([...demoStoreRef.current.threads])
+      } else {
+        await deleteOpenUiThread(id).catch(() => {})
+        await loadThreads()
+      }
+      if (activeThreadId === id) {
+        setActiveThreadId(null)
+        setTurns([])
+      }
+    },
+    [activeThreadId, demoMode, loadThreads]
+  )
+
+  const stopActiveRun = useCallback(() => {
+    activeRequestRef.current?.cancel()
+  }, [])
+
+  const sendMessage = useCallback(
+    async (promptText: string) => {
+      const clean = promptText.trim()
+      if (!clean || busy) return
+      setInput("")
+      setFollows(true)
+      setConfigOpen(false)
+      setTraceOpen(false)
+
+      const startedAt = Date.now()
+      const turnId = `turn-${startedAt}-${Math.random().toString(36).slice(2, 7)}`
+      const initialTurn: AgentTurnData = {
+        id: turnId,
+        question: clean,
+        content: "",
+        status: "running",
+        startedAt,
+        tools: [],
+      }
+
+      setTurns((prev) => [...prev, initialTurn])
+
+      const patchTurn = (updater: (t: AgentTurnData) => AgentTurnData) => {
+        setTurns((prev) => prev.map((t) => (t.id === turnId ? updater(t) : t)))
+      }
+
+      // Demo mode streaming simulation
+      if (demoMode) {
+        let tid = activeThreadId
+        if (!tid) {
+          tid = `demo-${Date.now()}`
+          const newThread: ThreadItem = { id: tid, title: makeTitle(clean), createdAt: Date.now() }
+          demoStoreRef.current.threads = [newThread, ...demoStoreRef.current.threads]
+          setThreads([...demoStoreRef.current.threads])
+          setActiveThreadId(tid)
+        }
+
+        let cancelled = false
+        activeRequestRef.current = {
+          requestId: turnId,
+          cancel: () => {
+            cancelled = true
+            patchTurn((t) =>
+              t.status === "running"
+                ? { ...t, status: "stopped", elapsedMs: Date.now() - t.startedAt }
+                : t
+            )
+            activeRequestRef.current = null
+          },
+        }
+
+        const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+        patchTurn((t) => ({
+          ...t,
+          tools: [...t.tools, { id: "c1", name: "overview", args: '{"depth":2}', status: "running" }],
+        }))
+        await wait(320)
+        if (cancelled) return
+        patchTurn((t) => ({
+          ...t,
+          tools: t.tools.map((s) => (s.id === "c1" ? { ...s, status: "done" } : s)),
+        }))
+        patchTurn((t) => ({
+          ...t,
+          tools: [...t.tools, { id: "c2", name: "hubs", args: '{"limit":6}', status: "running" }],
+        }))
+        await wait(320)
+        if (cancelled) return
+        patchTurn((t) => ({
+          ...t,
+          tools: t.tools.map((s) => (s.id === "c2" ? { ...s, status: "done" } : s)),
+        }))
+
+        const lines = DEMO_OPENUI_REPLY.split("\n")
+        let acc = ""
+        for (const line of lines) {
+          if (cancelled) return
+          acc += `${line}\n`
+          const snapshot = acc
+          patchTurn((t) => ({ ...t, content: snapshot }))
+          await wait(45)
+        }
+        if (cancelled) return
+        const finalElapsed = Date.now() - startedAt
+        patchTurn((t) => ({ ...t, status: "done", elapsedMs: finalElapsed }))
+        activeRequestRef.current = null
+        return
+      }
+
+      // Real Tauri backend streaming
+      if (!projectId) {
+        patchTurn((t) => ({
+          ...t,
+          status: "error",
+          error: "Open a project before starting an Assistant conversation.",
+          elapsedMs: Date.now() - startedAt,
+        }))
+        return
+      }
+
+      let tid = activeThreadId
+      if (!tid) {
+        try {
+          const rec = await createOpenUiThread(projectId, makeTitle(clean))
+          tid = rec.id
+          setActiveThreadId(tid)
+          void loadThreads()
+        } catch (err) {
+          patchTurn((t) => ({
+            ...t,
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+            elapsedMs: Date.now() - startedAt,
+          }))
+          return
+        }
+      }
+
+      const requestId =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+      let unlisten: (() => void) | null = null
+      let closed = false
+
+      const finish = () => {
+        if (unlisten) {
+          unlisten()
+          unlisten = null
+        }
+        if (activeRequestRef.current?.requestId === requestId) {
+          activeRequestRef.current = null
+        }
+      }
+
+      activeRequestRef.current = {
+        requestId,
+        cancel: () => {
+          if (closed) return
+          closed = true
+          finish()
+          void cancelOpenUiChat(requestId)
+          patchTurn((t) =>
+            t.status === "running"
+              ? { ...t, status: "stopped", elapsedMs: Date.now() - t.startedAt }
+              : t
+          )
+        },
+      }
+
+      try {
+        unlisten = await listen<OpenUiChunkEvent>(`openui:chunk:${requestId}`, (event) => {
+          if (closed) return
+          const payload = event.payload
+          if (payload.kind === "tool_start" && payload.id) {
+            const step: AgentToolStep = {
+              id: payload.id,
+              name: payload.name ?? "tool",
+              args: payload.arguments,
+              status: "running",
+            }
+            patchTurn((t) => ({ ...t, tools: [...t.tools, step] }))
+          } else if (payload.kind === "tool_result" && payload.id) {
+            patchTurn((t) => ({
+              ...t,
+              tools: t.tools.map((s) =>
+                s.id === payload.id
+                  ? { ...s, status: "done", outputBytes: payload.content?.length }
+                  : s
+              ),
+            }))
+          } else if (payload.kind === "chunk" && payload.data) {
+            const delta = (payload.data as { choices?: { delta?: { content?: string } }[] })
+              .choices?.[0]?.delta?.content
+            if (delta) {
+              patchTurn((t) => ({ ...t, content: t.content + delta }))
+            }
+          } else if (payload.kind === "error") {
+            closed = true
+            finish()
+            patchTurn((t) => ({
+              ...t,
+              status: "error",
+              error: payload.message || "Model request failed.",
+              elapsedMs: Date.now() - t.startedAt,
+            }))
+          } else if (payload.kind === "done") {
+            closed = true
+            finish()
+            patchTurn((t) => ({
+              ...t,
+              status: "done",
+              elapsedMs: Date.now() - t.startedAt,
+            }))
+          }
+        })
+
+        await startOpenUiChat({
+          requestId,
+          projectId,
+          threadId: tid,
+          model: modelRef.current,
+          userMessage: { role: "user", content: clean },
+        })
+      } catch (err) {
+        if (!closed) {
+          closed = true
+          finish()
+          patchTurn((t) => ({
+            ...t,
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+            elapsedMs: Date.now() - t.startedAt,
+          }))
+        }
+      }
+    },
+    [activeThreadId, busy, demoMode, loadThreads, projectId]
+  )
+
+  const handleAction = useCallback(
+    (event: ActionEvent) => {
+      if (event.type === BuiltinActionType.OpenUrl) {
+        const url = typeof event.params?.url === "string" ? event.params.url : ""
+        if (url) void openSafeUrl(url)
+        return
+      }
+      if (event.type === "OpenFile") {
+        const path = typeof event.params?.path === "string" ? event.params.path : ""
+        if (path) {
+          useEditorStore.getState().open(path)
+          if (expanded) onToggleExpand()
+        }
+        return
+      }
+      if (event.type === "FocusBuilding") {
+        const path = typeof event.params?.path === "string" ? event.params.path : ""
+        if (path) {
+          useEditorStore.getState().activate(null)
+          useCityStore.getState().selectFile(path)
+          if (expanded) onToggleExpand()
+        }
+        return
+      }
+      if (event.type === "RunSecurityScan") {
+        onRunSecurityScan?.()
+      }
+    },
+    [expanded, onToggleExpand, onRunSecurityScan]
+  )
 
   const selectPreset = useCallback((preset: ProviderPreset) => {
     setPresetId(preset.id)
@@ -463,7 +841,10 @@ export function AssistantPanel({
           provider: activePreset.provider,
           keySource: "none",
           baseUrl: baseUrlInput.trim() || activePreset.baseUrl || "",
-          model: activePreset.provider === "demo" ? "Demo" : modelInput.trim() || activePreset.model || "hermes-agent",
+          model:
+            activePreset.provider === "demo"
+              ? "Demo"
+              : modelInput.trim() || activePreset.model || "hermes-agent",
           defaultModel: activePreset.model || "hermes-agent",
           hasDirectKey: false,
           hasGatewayKey: false,
@@ -519,7 +900,19 @@ export function AssistantPanel({
     } finally {
       setSaving(false)
     }
-  }, [activePreset.model, activePreset.baseUrl, activePreset.id, activePreset.provider, apiKeyInput, baseUrlInput, demoMode, modelInput, refreshStatus, status?.hasDirectKey, status?.hasGatewayKey])
+  }, [
+    activePreset.baseUrl,
+    activePreset.id,
+    activePreset.model,
+    activePreset.provider,
+    apiKeyInput,
+    baseUrlInput,
+    demoMode,
+    modelInput,
+    refreshStatus,
+    status?.hasDirectKey,
+    status?.hasGatewayKey,
+  ])
 
   const handleClearKeys = useCallback(async () => {
     setSaving(true)
@@ -534,295 +927,8 @@ export function AssistantPanel({
     }
   }, [refreshStatus])
 
-  const llm = useMemo<ChatLLM>(() => {
-    if (demoMode) {
-      return {
-        streamProtocol: codecityStreamProtocol,
-        async send({ signal }) {
-          const encoder = new TextEncoder()
-          const stream = new ReadableStream<Uint8Array>({
-            async start(controller) {
-              const push = (ev: OpenUiChunkEvent) => {
-                if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(ev)}\n`))
-              }
-              const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-              push({ kind: "tool_start", id: "call_1", name: "overview", arguments: '{"depth":2}' })
-              await wait(300)
-              push({
-                kind: "tool_result",
-                id: "call_1",
-                content: JSON.stringify({ files: 218, languages: ["Rust", "TypeScript"], districts: 9 }),
-              })
-              push({ kind: "tool_start", id: "call_2", name: "hubs", arguments: '{"limit":6}' })
-              await wait(300)
-              push({
-                kind: "tool_result",
-                id: "call_2",
-                content: JSON.stringify({ topHubs: ["src-tauri/src/lib.rs", "src/components/city/project-shell.tsx"] }),
-              })
-              const lines = DEMO_OPENUI_REPLY.split("\n")
-              for (const line of lines) {
-                if (signal.aborted) break
-                push({ kind: "chunk", data: { choices: [{ delta: { content: `${line}\n` } }] } })
-                await wait(45)
-              }
-              push({ kind: "done" })
-              try {
-                controller.close()
-              } catch {
-                // ignore
-              }
-            },
-          })
-          return new Response(stream, {
-            status: 200,
-            headers: { "Content-Type": "application/x-ndjson" },
-          })
-        },
-      }
-    }
-    return {
-      streamProtocol: codecityStreamProtocol,
-      async send({ threadId, messages, signal }) {
-        if (!projectId) {
-          throw new Error("Open a project before starting an Assistant conversation.")
-        }
-        const apiMessages = openAIMessageFormat.toApi(messages)
-        const lastMessage = Array.isArray(apiMessages)
-          ? apiMessages[apiMessages.length - 1]
-          : undefined
-        if (!lastMessage) {
-          throw new Error("Cannot send an empty message.")
-        }
-
-        const requestId =
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-
-        const encoder = new TextEncoder()
-        let unlisten: (() => void) | null = null
-        let closed = false
-
-        const cleanup = () => {
-          if (unlisten) {
-            unlisten()
-            unlisten = null
-          }
-        }
-
-        const stream = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            const onAbort = () => {
-              if (closed) return
-              closed = true
-              cleanup()
-              void cancelOpenUiChat(requestId)
-              try {
-                controller.close()
-              } catch {
-                // already closed
-              }
-            }
-
-            if (signal.aborted) {
-              onAbort()
-              return
-            }
-            signal.addEventListener("abort", onAbort, { once: true })
-
-            try {
-              unlisten = await listen<OpenUiChunkEvent>(`openui:chunk:${requestId}`, (event) => {
-                if (closed) return
-                const payload = event.payload
-                const push = (ev: OpenUiChunkEvent) =>
-                  controller.enqueue(encoder.encode(`${JSON.stringify(ev)}\n`))
-                if (payload.kind === "tool_start" || payload.kind === "tool_result") {
-                  push(payload)
-                } else if (payload.kind === "chunk" && payload.data) {
-                  const delta = (payload.data as { choices?: { delta?: { content?: string } }[] })
-                    .choices?.[0]?.delta?.content
-                  if (delta) {
-                    push(payload)
-                  }
-                } else if (payload.kind === "error") {
-                  closed = true
-                  signal.removeEventListener("abort", onAbort)
-                  cleanup()
-                  controller.error(
-                    new Error(payload.message || "Model request failed.")
-                  )
-                } else if (payload.kind === "done") {
-                  closed = true
-                  signal.removeEventListener("abort", onAbort)
-                  cleanup()
-                  push(payload)
-                  controller.close()
-                }
-              })
-
-              await startOpenUiChat({
-                requestId,
-                projectId,
-                threadId,
-                model: modelRef.current,
-                userMessage: lastMessage,
-              })
-            } catch (err) {
-              if (!closed) {
-                closed = true
-                signal.removeEventListener("abort", onAbort)
-                cleanup()
-                controller.error(err instanceof Error ? err : new Error(String(err)))
-              }
-            }
-          },
-          cancel() {
-            if (!closed) {
-              closed = true
-              cleanup()
-              void cancelOpenUiChat(requestId)
-            }
-          },
-        })
-
-        return new Response(stream, {
-          status: 200,
-          headers: { "Content-Type": "application/x-ndjson" },
-        })
-      },
-    }
-  }, [demoMode, projectId])
-
-  const demoThreadsRef = useRef<{
-    threads: Thread[]
-    messages: Record<string, { role: string; content: string }[]>
-  }>({
-    threads: [
-      { id: "demo-t1", title: "Map core architecture", createdAt: Date.now() - 1000 * 60 * 15 },
-      { id: "demo-t2", title: "Audit SQLite reader safety", createdAt: Date.now() - 1000 * 60 * 60 * 2 },
-    ],
-    messages: {
-      "demo-t1": [
-        { role: "user", content: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards." },
-        { role: "assistant", content: DEMO_OPENUI_REPLY },
-      ],
-      "demo-t2": [
-        { role: "user", content: "Is the SQLite inspector strictly read-only?" },
-        { role: "assistant", content: "Yes — `inspect_sqlite` in `src-tauri/src/files.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, caps page size at 200 rows, and validates paths against the project root or OS-opened allowlist." },
-      ],
-    },
-  })
-
-  const storage = useMemo<ChatStorage | undefined>(() => {
-    if (demoMode) {
-      return {
-        thread: {
-          async listThreads() {
-            return { threads: [...demoThreadsRef.current.threads] }
-          },
-          async createThread(firstMessage) {
-            const t: Thread = {
-              id: `demo-${Date.now()}`,
-              title: extractTitle(firstMessage),
-              createdAt: Date.now(),
-            }
-            demoThreadsRef.current.threads = [t, ...demoThreadsRef.current.threads]
-            demoThreadsRef.current.messages[t.id] = []
-            return t
-          },
-          async getMessages(threadId) {
-            const raw = demoThreadsRef.current.messages[threadId] ?? []
-            return openAIMessageFormat.fromApi(raw as never)
-          },
-          async updateThread(thread) {
-            demoThreadsRef.current.threads = demoThreadsRef.current.threads.map((t) =>
-              t.id === thread.id ? { ...t, title: thread.title } : t
-            )
-            return thread
-          },
-          async deleteThread(id) {
-            demoThreadsRef.current.threads = demoThreadsRef.current.threads.filter((t) => t.id !== id)
-            delete demoThreadsRef.current.messages[id]
-          },
-        },
-      }
-    }
-    if (!projectId) return undefined
-    return {
-      thread: {
-        async listThreads() {
-          const rows = await listOpenUiThreads(projectId)
-          return { threads: rows.map(toThread) }
-        },
-        async createThread(firstMessage) {
-          const rec = await createOpenUiThread(projectId, extractTitle(firstMessage))
-          return toThread(rec)
-        },
-        async getMessages(threadId) {
-          const raw = await getOpenUiMessages(threadId)
-          const visible = raw.filter((m) => {
-            if (!m || typeof m !== "object") return false
-            const role = (m as { role?: string }).role
-            if (role === "tool") return false
-            if (role === "assistant" && !(m as { content?: unknown }).content) return false
-            return true
-          })
-          return openAIMessageFormat.fromApi(visible as never)
-        },
-        async updateThread(thread) {
-          const rec = await updateOpenUiThread(thread.id, thread.title)
-          return toThread(rec)
-        },
-        async deleteThread(id) {
-          await deleteOpenUiThread(id)
-        },
-      },
-    }
-  }, [projectId])
-
-  const handleAction = useCallback(
-    (event: ActionEvent) => {
-      if (event.type === BuiltinActionType.OpenUrl) {
-        const url = typeof event.params?.url === "string" ? event.params.url : ""
-        if (url) void openSafeUrl(url)
-        return
-      }
-      if (event.type === "OpenFile") {
-        const path = typeof event.params?.path === "string" ? event.params.path : ""
-        if (path) {
-          useEditorStore.getState().open(path)
-          if (expanded) onToggleExpand()
-        }
-        return
-      }
-      if (event.type === "FocusBuilding") {
-        const path = typeof event.params?.path === "string" ? event.params.path : ""
-        if (path) {
-          useEditorStore.getState().activate(null)
-          useCityStore.getState().selectFile(path)
-          if (expanded) onToggleExpand()
-        }
-        return
-      }
-      if (event.type === "RunSecurityScan") {
-        onRunSecurityScan?.()
-      }
-    },
-    [expanded, onToggleExpand, onRunSecurityScan]
-  )
-
-  const configured = status?.configured ?? false
-  const desktop = demoMode || isTauri()
-  const resolvedTheme = useResolvedTheme()
-  const openuiTheme = useMemo(
-    () => ({ mode: resolvedTheme, lightTheme: codecityLight, darkTheme: codecityDark }),
-    [resolvedTheme]
-  )
-
   const renderProviderForm = (showCancel: boolean) => (
     <div className="space-y-3">
-      {/* Provider preset selector */}
       <div className="grid grid-cols-2 gap-1.5">
         {PRESETS.map((p) => {
           const active = presetId === p.id
@@ -840,9 +946,7 @@ export function AssistantPanel({
               <span className="truncate text-[12px] font-medium">{p.label}</span>
               <span
                 className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                  active
-                    ? "bg-primary/20 text-(--cream)"
-                    : "bg-(--bg-raised) text-(--muted)"
+                  active ? "bg-primary/20 text-(--cream)" : "bg-(--bg-raised) text-(--muted)"
                 }`}
               >
                 {p.badge}
@@ -1037,220 +1141,446 @@ export function AssistantPanel({
     </div>
   )
 
-  const modelControl = configured ? (
-    status?.provider === "gateway" && status.models.length > 0 ? (
-      <select
-        aria-label="Model"
-        value={selectedModel}
-        onChange={(e) => setSelectedModel(e.target.value)}
-        className="h-7 max-w-[140px] truncate rounded-lg border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) outline-none transition-colors hover:border-(--border-light)"
-      >
-        {status.models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-    ) : (
-      <button
-        type="button"
-        onClick={() => {
-          setTraceOpen(false)
-          setConfigOpen((v) => !v)
-        }}
-        title={
-          status?.provider === "demo"
-            ? "Built-in Demo — click to switch model or provider"
-            : `${status?.baseUrl ?? ""} · ${status?.model ?? ""} — click to switch`
-        }
-        className={`inline-flex h-7 max-w-[132px] items-center gap-1.5 rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
-          configOpen
-            ? "border-primary/50 bg-primary/10 text-(--cream)"
-            : "border-(--border-pixel) bg-(--bg-card) text-(--cream-dark) hover:border-(--border-light) hover:text-(--cream)"
-        }`}
-      >
-        <StatusDot color="green" className="shrink-0" />
-        <span className="truncate font-mono text-[11px]">
-          {status?.provider === "demo" ? "Demo" : status?.model || "Model"}
-        </span>
-      </button>
-    )
-  ) : null
-
-  const headerTitle = (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <LogoMark className="size-4 shrink-0 rounded-[4px]" />
-      <span className="truncate text-[12.5px] font-semibold text-(--cream)">Assistant</span>
+  const renderThreadsList = () => (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3">
+        <span className="text-[12px] font-semibold text-(--cream)">Threads</span>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={startNewChat}
+            title="New chat"
+            aria-label="New chat"
+            className="flex size-7 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+          >
+            <RiEditBoxLine className="size-4" />
+          </button>
+          {!expanded && (
+            <button
+              type="button"
+              onClick={() => setThreadsOpen(false)}
+              title="Close threads"
+              aria-label="Close threads"
+              className="flex size-7 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+            >
+              <AppIcon icon={XIcon} className="size-4" />
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
+        {threads.length === 0 ? (
+          <p className="px-2 py-4 text-center text-[12px] text-(--muted)">No threads yet.</p>
+        ) : (
+          threads.map((t) => {
+            const active = t.id === activeThreadId
+            return (
+              <div
+                key={t.id}
+                onClick={() => void selectThread(t.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    void selectThread(t.id)
+                  }
+                }}
+                className={`group flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] transition-colors ${
+                  active
+                    ? "bg-(--bg-raised) font-medium text-(--cream)"
+                    : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
+                }`}
+              >
+                <RiChat3Line className="size-3.5 shrink-0 text-(--muted)" />
+                <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                <button
+                  type="button"
+                  aria-label={`Delete ${t.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void handleDeleteThread(t.id)
+                  }}
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-on) hover:text-(--sev-high) group-hover:opacity-100"
+                >
+                  <RiDeleteBin6Line className="size-3.5" />
+                </button>
+              </div>
+            )
+          })
+        )}
+      </div>
     </div>
   )
-
-  const sharedActionButtons = (
-    <div className="flex shrink-0 items-center gap-0.5">
-      {desktop && (
-        <BuiButton
-          variant="quiet"
-          size="small"
-          iconOnly
-          leadingIcon={PulseIcon}
-          onClick={() => {
-            setConfigOpen(false)
-            setTraceOpen((v) => !v)
-          }}
-          title="Trace: timings per round and tool"
-          aria-label="Trace"
-          aria-pressed={traceOpen}
-          className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
-        />
-      )}
-      <BuiButton
-        variant="quiet"
-        size="small"
-        iconOnly
-        leadingIcon={expanded ? CollapseIcon : ExpandIcon}
-        onClick={onToggleExpand}
-        title={expanded ? "Dock to side panel" : "Expand full width"}
-        aria-label={expanded ? "Dock to side panel" : "Expand full width"}
-      />
-      <BuiButton
-        variant="quiet"
-        size="small"
-        iconOnly
-        leadingIcon={XIcon}
-        onClick={onClose}
-        title="Close Assistant (⌘J)"
-        aria-label="Close Assistant"
-      />
-    </div>
-  )
-
-  // When configured, OpenUI renders the single unified header (MobileHeader when docked, ThreadHeader when expanded).
-  // When loading, unconfigured, or on web, we render our own matching 44px header bar.
-  const showFallbackHeader = !desktop || status === null || !configured
 
   return (
-    <div
-      className={`cc-openui-shell relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream) ${
-        expanded ? "cc-openui-expanded" : "cc-openui-docked"
-      }`}
-    >
-      {showFallbackHeader && (
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
-          {headerTitle}
-          {sharedActionButtons}
-        </div>
-      )}
+    <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
+      <div className="cc-ghostly-agent relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+        {/* Single unified 44px header — identical in Docked & Expanded, all 28px controls */}
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-2.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {configured && (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfigOpen(false)
+                  setTraceOpen(false)
+                  setThreadsOpen((v) => !v)
+                }}
+                aria-label={threadsOpen ? "Hide threads" : "Show threads"}
+                aria-pressed={threadsOpen}
+                title="Thread history"
+                className={`flex size-8 shrink-0 items-center justify-center rounded-[8px] transition-colors ${
+                  threadsOpen
+                    ? "bg-(--bg-raised) text-(--cream)"
+                    : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
+                }`}
+              >
+                <RiHistoryLine className="size-4" />
+              </button>
+            )}
+            <LogoMark className="size-4.5 shrink-0 rounded-[4px]" />
+            <span className="truncate text-[13px] font-semibold text-(--cream)">Assistant</span>
+          </div>
 
-      {/* Trace timeline overlay */}
-      {traceOpen && desktop && (
-        <AssistantTrace
-          demoEvents={demoMode ? DEMO_TRACE_EVENTS : undefined}
-          onClose={() => setTraceOpen(false)}
-          className="absolute inset-x-0 top-11 bottom-0 z-30"
-        />
-      )}
+          <div className="flex shrink-0 items-center gap-1">
+            {configured && (
+              <button
+                type="button"
+                onClick={startNewChat}
+                title="New chat"
+                aria-label="New chat"
+                className="flex size-8 shrink-0 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-card) hover:text-(--cream)"
+              >
+                <RiEditBoxLine className="size-4" />
+              </button>
+            )}
 
-      {/* Model & provider switcher overlay sheet */}
-      {configOpen && desktop && configured && (
-        <div className="absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col overflow-hidden bg-(--bg)">
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3.5">
-            <div className="flex items-center gap-2">
-              <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
-              <span className="text-[12.5px] font-semibold text-(--cream)">Model & Provider</span>
-            </div>
+            {configured &&
+              (status?.provider === "gateway" && status.models.length > 0 ? (
+                <select
+                  aria-label="Model"
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className="h-7 max-w-[136px] truncate rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) outline-none hover:border-(--border-light)"
+                >
+                  {status.models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTraceOpen(false)
+                    setThreadsOpen(false)
+                    setConfigOpen((v) => !v)
+                  }}
+                  title={
+                    status?.provider === "demo"
+                      ? "Built-in Demo — click to switch model"
+                      : `${status?.baseUrl ?? ""} · ${status?.model ?? ""} — click to switch`
+                  }
+                  className={`inline-flex h-7 max-w-[132px] items-center gap-1.5 rounded-[8px] border px-2 text-[11.5px] font-medium transition-colors ${
+                    configOpen
+                      ? "border-primary/50 bg-primary/10 text-(--cream)"
+                      : "border-(--border-pixel) bg-(--bg-card) text-(--cream-dark) hover:border-(--border-light) hover:text-(--cream)"
+                  }`}
+                >
+                  <StatusDot color="green" className="shrink-0" />
+                  <span className="truncate font-mono text-[11px]">
+                    {status?.provider === "demo" ? "Demo" : status?.model || "Model"}
+                  </span>
+                </button>
+              ))}
+
+            {desktop && (
+              <BuiButton
+                variant="quiet"
+                size="small"
+                iconOnly
+                leadingIcon={PulseIcon}
+                onClick={() => {
+                  setConfigOpen(false)
+                  setThreadsOpen(false)
+                  setTraceOpen((v) => !v)
+                }}
+                title="Trace: timings per round and tool"
+                aria-label="Trace"
+                aria-pressed={traceOpen}
+                className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
+              />
+            )}
+            <BuiButton
+              variant="quiet"
+              size="small"
+              iconOnly
+              leadingIcon={expanded ? CollapseIcon : ExpandIcon}
+              onClick={onToggleExpand}
+              title={expanded ? "Dock to side panel" : "Expand full width"}
+              aria-label={expanded ? "Dock to side panel" : "Expand full width"}
+            />
             <BuiButton
               variant="quiet"
               size="small"
               iconOnly
               leadingIcon={XIcon}
-              aria-label="Close provider settings"
-              onClick={() => {
-                setConfigError(null)
-                setConfigOpen(false)
-              }}
+              onClick={onClose}
+              title="Close Assistant (⌘J)"
+              aria-label="Close Assistant"
             />
           </div>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3.5">
-            {renderProviderForm(true)}
-          </div>
-        </div>
-      )}
+        </header>
 
-      {/* Main content */}
-      {!desktop ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <div className="flex size-10 items-center justify-center rounded-xl border border-(--border-pixel) bg-(--bg-card)">
-            <AppIcon icon={SparkleIcon} className="size-5 text-primary" />
+        {/* Trace overlay */}
+        {traceOpen && desktop && (
+          <AssistantTrace
+            demoEvents={demoMode ? DEMO_TRACE_EVENTS : undefined}
+            onClose={() => setTraceOpen(false)}
+            className="absolute inset-x-0 top-11 bottom-0 z-30"
+          />
+        )}
+
+        {/* Model & Provider switcher overlay */}
+        {configOpen && desktop && configured && (
+          <div className="absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col overflow-hidden bg-(--bg)">
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3.5">
+              <div className="flex items-center gap-2">
+                <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
+                <span className="text-[12.5px] font-semibold text-(--cream)">Model & Provider</span>
+              </div>
+              <BuiButton
+                variant="quiet"
+                size="small"
+                iconOnly
+                leadingIcon={XIcon}
+                aria-label="Close provider settings"
+                onClick={() => {
+                  setConfigError(null)
+                  setConfigOpen(false)
+                }}
+              />
+            </div>
+            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3.5">
+              <div className="mx-auto max-w-[440px]">{renderProviderForm(true)}</div>
+            </div>
           </div>
-          <h3 className="mt-3 text-[13.5px] font-semibold text-(--cream)">Desktop App Required</h3>
-          <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
-            CodeCity Assistant runs through the native desktop backend so your endpoints and keys stay local.
-          </p>
-        </div>
-      ) : status === null ? (
-        <div className="flex flex-1 items-center justify-center p-6">
-          <Loader size="sm" text="Loading Assistant…" />
-        </div>
-      ) : !configured ? (
-        <div className="scroll-thin flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
-          <div className="w-full max-w-[360px] rounded-[16px] border border-(--border-pixel) bg-(--bg-card) p-4 shadow-(--shadow-sm)">
-            <div className="mb-3.5 flex items-center gap-2.5">
-              <LogoMark className="size-8 shrink-0 rounded-[8px]" />
-              <div className="min-w-0">
-                <h3 className="text-[14px] font-semibold text-(--cream)">Connect Assistant</h3>
-                <p className="text-[11.5px] text-(--muted)">Choose a local agent, cloud model, or offline demo</p>
+        )}
+
+        {/* Main body */}
+        {!desktop ? (
+          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+            <div className="flex size-10 items-center justify-center rounded-xl border border-(--border-pixel) bg-(--bg-card)">
+              <AppIcon icon={SparkleIcon} className="size-5 text-primary" />
+            </div>
+            <h3 className="mt-3 text-[13.5px] font-semibold text-(--cream)">Desktop App Required</h3>
+            <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
+              CodeCity Assistant runs through the native desktop backend so your endpoints and keys stay local.
+            </p>
+          </div>
+        ) : status === null ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <Loader size="sm" text="Loading Assistant…" />
+          </div>
+        ) : !configured ? (
+          <div className="scroll-thin flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
+            <div className="w-full max-w-[360px] rounded-[16px] border border-(--border-pixel) bg-(--bg-card) p-4 shadow-(--shadow-sm)">
+              <div className="mb-3.5 flex items-center gap-2.5">
+                <LogoMark className="size-8 shrink-0 rounded-[8px]" />
+                <div className="min-w-0">
+                  <h3 className="text-[14px] font-semibold text-(--cream)">Connect Assistant</h3>
+                  <p className="text-[11.5px] text-(--muted)">Choose a local agent, cloud model, or offline demo</p>
+                </div>
+              </div>
+              {renderProviderForm(false)}
+            </div>
+          </div>
+        ) : (
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            {/* Expanded mode: clean docked left threads sidebar */}
+            {expanded && threadsOpen && (
+              <aside className="flex w-[240px] shrink-0 flex-col border-r border-(--border-pixel) bg-(--bg-deep)">
+                {renderThreadsList()}
+              </aside>
+            )}
+
+            {/* Docked mode: slide-over threads drawer */}
+            {!expanded && threadsOpen && (
+              <>
+                <div
+                  onClick={() => setThreadsOpen(false)}
+                  className="absolute inset-0 z-20 bg-black/35 backdrop-blur-[1px]"
+                />
+                <aside className="absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-(--border-pixel) bg-(--bg-deep) shadow-(--shadow-lg)">
+                  {renderThreadsList()}
+                </aside>
+              </>
+            )}
+
+            {/* Ghostly conversation stage */}
+            <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div
+                  ref={scrollRef}
+                  onWheel={(e) => {
+                    if (e.deltaY < 0) setFollows(false)
+                  }}
+                  onScroll={(e) => {
+                    const el = e.currentTarget
+                    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+                    setFollows(fromBottom <= 36)
+                    setOverflows(fromBottom > 36)
+                    syncActiveFromScroll(el)
+                  }}
+                  role="log"
+                  aria-label="Agent conversation"
+                  className={`scroll-thin min-h-0 flex-1 overflow-y-auto px-3.5 py-4 ${
+                    !follows && overflows ? "cc-chat-has-more" : ""
+                  }`}
+                >
+                  {turns.length === 0 ? (
+                    <div className="mx-auto flex h-full max-w-[540px] flex-col items-center justify-center py-6 text-center">
+                      <LogoMark className="size-10 rounded-[10px] shadow-sm" />
+                      <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.015em] text-(--cream)">
+                        {projectName}
+                      </h2>
+                      <p className="mt-1 max-w-[320px] text-[12.5px] leading-relaxed text-(--muted)">
+                        Explore architecture, call graphs, complexity hubs, and files with live interactive UI.
+                      </p>
+
+                      <div className="mt-5 grid w-full max-w-[380px] grid-cols-2 gap-1.5">
+                        {STARTERS.map((s) => (
+                          <button
+                            key={s.label}
+                            type="button"
+                            onClick={() => void sendMessage(s.prompt)}
+                            className="flex items-center gap-1.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-2.5 py-2 text-left text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) hover:text-(--cream)"
+                          >
+                            <RiSparkling2Line className="size-3.5 shrink-0 text-primary" />
+                            <span className="truncate">{s.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className={`mx-auto flex flex-col gap-4 ${
+                        expanded ? "max-w-[740px]" : "w-full"
+                      }`}
+                    >
+                      {turns.map((turn, idx) => (
+                        <div
+                          key={turn.id}
+                          ref={(el) => {
+                            if (el) turnRefs.current.set(turn.id, el)
+                            else turnRefs.current.delete(turn.id)
+                          }}
+                        >
+                          <GhostlyAgentTurn
+                            turn={turn}
+                            latest={idx === turns.length - 1}
+                            onAction={handleAction}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Ghostly right-edge scroll bookmarks */}
+                {turns.length > 1 && (
+                  <nav className="cc-bookmarks" aria-label="Scroll bookmarks">
+                    {turns.map((t, i) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => jumpToTurn(i)}
+                        title={t.question}
+                        aria-label={`Jump to message ${i + 1}`}
+                        aria-current={i === activeIndex ? "true" : undefined}
+                        className={`cc-bookmark${i === activeIndex ? " is-active" : ""}`}
+                      />
+                    ))}
+                  </nav>
+                )}
+
+                {/* Floating scroll-to-bottom pill */}
+                {!follows && overflows && turns.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Scroll to bottom"
+                    title="Scroll to bottom"
+                    onClick={() => {
+                      const el = scrollRef.current
+                      if (el) {
+                        el.scrollTop = el.scrollHeight
+                        syncActiveFromScroll(el)
+                      }
+                      setFollows(true)
+                      setOverflows(false)
+                    }}
+                    className="absolute bottom-3 left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-(--border-light) bg-(--bg-card) text-(--cream) shadow-(--shadow-lg) transition-colors hover:bg-(--bg-raised)"
+                  >
+                    <RiArrowDownLine className="size-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Ghostly composer dock */}
+              <div className="shrink-0 border-t border-(--border-pixel) bg-(--bg) p-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void sendMessage(input)
+                  }}
+                  className={`mx-auto flex items-end gap-2 rounded-[12px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 transition-colors focus-within:border-(--border-light) ${
+                    expanded ? "max-w-[740px]" : "w-full"
+                  }`}
+                >
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault()
+                        void sendMessage(input)
+                      }
+                    }}
+                    placeholder={`Ask about ${projectName}…`}
+                    aria-label="Message Assistant"
+                    className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent text-[13px] leading-[1.5] text-(--cream) outline-none placeholder:text-(--muted)"
+                  />
+                  {busy ? (
+                    <button
+                      type="button"
+                      onClick={stopActiveRun}
+                      title="Stop generating"
+                      aria-label="Stop generating"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-primary text-white transition-opacity hover:opacity-90"
+                    >
+                      <RiStopFill className="size-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      title="Send message"
+                      aria-label="Send message"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-(--cream) text-(--bg) transition-opacity hover:opacity-90 disabled:opacity-30"
+                    >
+                      <RiArrowUpLine className="size-4" />
+                    </button>
+                  )}
+                </form>
               </div>
             </div>
-            {renderProviderForm(false)}
           </div>
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <ToolLabelsProvider labels={TOOL_LABELS}>
-            <AgentInterface
-              key={`${projectId ?? "none"}-${status.provider}-${status.model}`}
-              llm={llm}
-              storage={storage}
-              componentLibrary={library}
-              onAction={handleAction}
-              theme={openuiTheme}
-              agentName="Assistant"
-              logoUrl="/logo.png"
-              scrollVariant="always"
-              starters={STARTERS}
-              starterVariant="short"
-            >
-              <AgentInterface.Sidebar>
-                <AgentInterface.SidebarHeader />
-                <AgentInterface.SidebarContent>
-                  <AgentInterface.NewChatButton />
-                  {expanded && <AgentInterface.SidebarSeparator />}
-                  <AgentInterface.ThreadList />
-                </AgentInterface.SidebarContent>
-              </AgentInterface.Sidebar>
-              <AgentInterface.MobileHeader
-                logo={null}
-                agentName={headerTitle}
-                actions={
-                  <div className="flex items-center gap-1">
-                    {modelControl}
-                    {sharedActionButtons}
-                  </div>
-                }
-              />
-              <AgentInterface.ThreadHeader
-                start={modelControl}
-                end={sharedActionButtons}
-              />
-              <AgentInterface.Welcome
-                image={<LogoMark className="size-10 rounded-[10px]" />}
-                glowAnimation={false}
-                title={projectName}
-                description="Explore architecture, call graphs, complexity hubs, and files with live interactive UI."
-              />
-            </AgentInterface>
-          </ToolLabelsProvider>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </ThemeProvider>
   )
 }
