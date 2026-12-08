@@ -25,13 +25,19 @@ interface Turn {
 export function AssistantTrace({
   className,
   onClose,
+  demoEvents,
 }: {
   className?: string
   onClose?: () => void
+  demoEvents?: OpenUiTraceEvent[]
 }) {
-  const [events, setEvents] = useState<OpenUiTraceEvent[]>([])
+  const [events, setEvents] = useState<OpenUiTraceEvent[]>(demoEvents ?? [])
 
   useEffect(() => {
+    if (demoEvents) {
+      setEvents(demoEvents)
+      return
+    }
     let alive = true
     let unlisten: (() => void) | undefined
     void getOpenUiTrace().then((list) => alive && setEvents(list))
@@ -45,7 +51,7 @@ export function AssistantTrace({
       alive = false
       unlisten?.()
     }
-  }, [])
+  }, [demoEvents])
 
   const turns = useMemo<Turn[]>(() => {
     const map = new Map<string, OpenUiTraceEvent[]>()
@@ -65,7 +71,9 @@ export function AssistantTrace({
         <div className="flex items-center gap-2">
           <AppIcon icon={PulseIcon} className="size-3.5 text-primary" />
           <span className="text-[12.5px] font-semibold text-(--cream)">Trace</span>
-          <span className="font-mono text-[11px] text-(--muted)">· {turns.length} turns</span>
+          <span className="font-mono text-[11px] text-(--muted)">
+            · {turns.length} {turns.length === 1 ? "turn" : "turns"}
+          </span>
         </div>
         <div className="flex items-center gap-0.5">
           <Button
@@ -113,24 +121,26 @@ export function AssistantTrace({
                 <span className="ml-auto font-mono text-[11px] text-(--muted)">{ms(end?.durMs)}</span>
               </header>
               {start && (
-                <p className="mb-1 font-mono text-[10.5px] text-(--muted)">
-                  system {kb(start.detail.systemChars)} · history {num(start.detail.historyMessages) ?? 0} msgs /{" "}
+                <p className="mb-1.5 font-mono text-[10.5px] text-(--muted)">
+                  system {kb(start.detail.systemChars)} · history{" "}
+                  {num(start.detail.historyMessages) ?? 0}{" "}
+                  {(num(start.detail.historyMessages) ?? 0) === 1 ? "msg" : "msgs"} /{" "}
                   {kb(start.detail.historyChars)}
                 </p>
               )}
-              <ul className="space-y-0.5">
+              <ul className="space-y-1">
                 {turn.events
                   .filter((e) => e.kind === "round" || e.kind === "tool" || e.kind === "error")
                   .map((e) => {
                     const slow = e.kind === "round" ? (e.durMs ?? 0) > SLOW_ROUND_MS : e.kind === "tool" && (e.durMs ?? 0) > SLOW_TOOL_MS
                     const usage = e.detail.usage as { prompt_tokens?: number; completion_tokens?: number } | null | undefined
                     return (
-                      <li key={e.seq} className="flex items-baseline gap-2 font-mono text-[11px] leading-5">
+                      <li key={e.seq} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-[11px] leading-5">
                         <span className="w-[72px] shrink-0 truncate text-(--cream-dark)">{e.name}</span>
                         <span className={slow ? "w-12 shrink-0 text-right text-status-rose-text" : "w-12 shrink-0 text-right text-(--cream)"}>
                           {ms(e.durMs)}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-(--muted)">
+                        <span className="min-w-0 flex-1 break-words text-(--muted)">
                           {e.kind === "round" &&
                             `ttfb ${ms(num(e.detail.ttfbMs))} · 1st ${ms(num(e.detail.firstTokenMs))} · req ${kb(e.detail.requestChars)}${
                               usage ? ` · ${usage.prompt_tokens ?? "?"}→${usage.completion_tokens ?? "?"} tok` : ""

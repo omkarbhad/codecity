@@ -518,6 +518,8 @@
 
 /* ── Scoped OpenUI AgentInterface overrides for CodeCity Assistant ── */
 .cc-openui-shell .openui-agent-container {
+  position: relative;
+  overflow: hidden;
   height: 100%;
   width: 100%;
   min-width: 0;
@@ -532,11 +534,31 @@
   background: var(--bg-deep) !important;
   border-right: 1px solid var(--border-pixel) !important;
 }
-.cc-openui-shell .openui-agent-sidebar-header {
+.cc-openui-shell .openui-agent-container--mobile .openui-agent-sidebar-container {
+  transition: left 180ms ease-out !important;
+}
+.cc-openui-shell .openui-agent-container--mobile .openui-agent-sidebar-container--collapsed {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  border-right: none !important;
+}
+.cc-openui-shell .openui-agent-sidebar-header:not(.openui-agent-sidebar-header--collapsed) {
   height: 44px !important;
   min-height: 44px !important;
   padding: 0 10px 0 12px !important;
   border-bottom: 1px solid var(--border-pixel);
+}
+.cc-openui-shell .openui-agent-sidebar-header--collapsed {
+  height: 44px !important;
+  min-height: 44px !important;
+  border-bottom: 1px solid var(--border-pixel);
+}
+.cc-openui-shell .openui-agent-sidebar-header__agent-name {
+  font: 600 13px/1.3 var(--font-sans) !important;
+  color: var(--cream) !important;
+}
+.cc-openui-shell .openui-agent-sidebar-container--collapsed .openui-agent-sidebar-header__agent-name {
+  display: none !important;
 }
 .cc-openui-shell .openui-agent-thread-container,
 .cc-openui-shell .openui-agent-main-container,
@@ -558,9 +580,24 @@
 .cc-openui-docked .openui-agent-welcome-glow {
   max-width: 100% !important;
 }
-.cc-openui-docked .openui-agent-welcome-screen__desktop-starters {
+.cc-openui-shell .openui-agent-conversation-starter__carousel-content {
+  display: flex !important;
   flex-wrap: wrap !important;
   justify-content: center !important;
+  gap: 6px !important;
+}
+.cc-openui-docked .openui-agent-conversation-starter {
+  padding: 0 12px 8px !important;
+}
+.cc-openui-docked .openui-agent-conversation-starter-item-short {
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+  border-radius: 9px !important;
+}
+/* Keep OpenUI dev inspect widget from covering the docked composer send button */
+.openui-inspect-trigger,
+[aria-label="Open OpenUI Inspect"] {
+  display: none !important;
 }
 
 /* ── CodeCity type ramp for the Assistant (OpenUI defaults to 16px body / 32px headings) ── */
@@ -597,7 +634,7 @@
   width: 22px !important;
   height: 22px !important;
   border-radius: 5px;
-  background: url("/brand/logo.png") center / cover no-repeat;
+  background: url("/logo.png") center / cover no-repeat;
 }
 .cc-openui-shell svg.openui-agent-mascot > *,
 .cc-openui-shell svg.openui-agent-mascot-loader > * {
@@ -695,6 +732,9 @@
 }
 
 /* Tool timeline ("Working" row + tool cards) in BoardUI type. */
+.cc-openui-shell .openui-behind-the-scenes__toggle {
+  padding-left: 0 !important;
+}
 .cc-openui-shell .openui-behind-the-scenes__toggle-label,
 .cc-openui-shell .openui-behind-the-scenes__ticker-item {
   font: 500 12.5px/1.4 var(--font-sans) !important;
