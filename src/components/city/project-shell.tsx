@@ -1,33 +1,70 @@
 "use client"
 
 import { useRef, useEffect, useMemo, useState, useCallback, type ReactNode } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { useQuery } from "@tanstack/react-query"
 import { DropdownMenu } from "radix-ui"
-import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, CheckIcon, ArrowUpRightIcon, XIcon, NetworkIcon, BoxIcon, FileCodeIcon, ListFilterIcon, FolderIcon, FolderTreeIcon, GitCommitHorizontalIcon, LayersIcon, LayoutGridIcon, WaypointsIcon, SearchIcon, ShieldCheckIcon, SettingsIcon, PanelLeftIcon, PaletteIcon, CircleHelpIcon, TriangleAlertIcon, RobotIcon } from "@/components/ui/icons"
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  NetworkIcon,
+  BoxIcon,
+  FileCodeIcon,
+  FolderIcon,
+  LayoutGridIcon,
+  WaypointsIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  SettingsIcon,
+  PanelLeftIcon,
+  PaletteIcon,
+  RobotIcon,
+} from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
-import { cn } from "@codecity/ui/lib/utils"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
+import { cx } from "@/utils/cx"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import type { SecurityScanResult } from "@/lib/tauri"
 import { startSecurityScan, isTauri } from "@/lib/tauri"
+import { fetchProjects } from "@/lib/projects"
 import { pollSecurityScan } from "@/lib/security"
 import { isTypingTarget } from "@/lib/keyboard"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
+import { Kbd } from "@/components/base/kbd/kbd"
+import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
+import { useEditorStore } from "./use-editor-store"
 import { FileTree } from "./file-tree"
-import { ExtensionFilter, getExtension } from "./extension-filter"
-import { DistrictLegend } from "./district-legend"
+import { SearchModal } from "./search-modal"
 import { SidePanel } from "./side-panel"
 import { SecuritySidebar } from "./security-sidebar"
 import { HelpDialog } from "./help-dialog"
 import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
-import { CommitTimeline } from "./commit-timeline"
-import { AgentsPanel } from "./agents-panel"
-import { useAgentActivity } from "./use-agent-activity"
-import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
+import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
+import { ProjectIcon } from "@/components/project-icon"
 import { LogoMark } from "@/components/logo"
-import { FrameNav, shellIconButton, ThemeToggle, TRAFFIC_LIGHTS_HEIGHT, useReserveTrafficLights } from "@/components/window-frame"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
+import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
+
+// Lazy-load the OpenUI Assistant bundle only when opened so initial project load stays instant.
+const AssistantPanel = dynamic(
+  () => import("./assistant-panel").then((mod) => ({ default: mod.AssistantPanel })),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center bg-(--bg)">
+        <Loader size="sm" text="Loading Assistant…" />
+      </div>
+    ),
+  }
+)
 
 // ── Resize Handle ───────────────────────────────────────────────────────────
 
@@ -71,8 +108,6 @@ function ResizeHandle({
       window.addEventListener("mouseup", endDrag)
     }
 
-    // Width is measured from where the drag started, so the handle stays under
-    // the cursor even after the panel hits its min or max width.
     function onMouseMove(e: MouseEvent) {
       if (!dragging) return
       const delta = e.clientX - startX
@@ -91,22 +126,15 @@ function ResizeHandle({
       ref={handleRef}
       role="separator"
       aria-orientation="vertical"
-      aria-label={side === "left" ? "Resize side panel" : "Resize details panel"}
-      className={cn(
-        "group hidden w-[7px] shrink-0 cursor-col-resize items-stretch justify-center md:flex",
-        side === "left" ? "-mx-[3px] mb-2" : "border-l border-(--border-pixel)"
-      )}
+      aria-label={side === "left" ? "Resize explorer" : "Resize details panel"}
+      className="group relative z-20 hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex"
     >
-      <span className="my-3 w-px rounded-full bg-transparent transition-colors group-hover:bg-(--border-light) group-active:bg-(--muted)" />
+      <span className="h-10 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-(--border-light) group-active:bg-primary" />
     </div>
   )
 }
 
-// ── Types ───────────────────────────────────────────────────────────────────
-
-// "home" is the sidebar's list of sections; the rest are the sections you go into.
-// Search lives inside Explorer; Commits shows only for GitHub projects.
-type PrimaryView = "home" | "explorer" | "filters" | "legend" | "commits" | "agents" | "settings"
+// ── Constants ───────────────────────────────────────────────────────────────
 
 const MODES: { key: VisualizationMode; label: string; hint: string; shortcut: string }[] = [
   { key: "dependencies", label: "Dependencies", hint: "District colours, busier files stronger", shortcut: "1" },
@@ -128,11 +156,14 @@ const VIEWS = [
   { key: "network", label: "Network", icon: WaypointsIcon },
 ] as const
 
-const MIN_PANEL = 180
-const MAX_PANEL = 480
+const MIN_PANEL = 200
+const MAX_PANEL = 420
+const MIN_CANVAS = 360
 
-function clampPanel(width: number) {
-  return Math.min(MAX_PANEL, Math.max(MIN_PANEL, width))
+function clampPanel(width: number, otherPanelWidth = 0) {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280
+  const maxForViewport = Math.max(MIN_PANEL, vw - otherPanelWidth - MIN_CANVAS - 24)
+  return Math.min(MAX_PANEL, maxForViewport, Math.max(MIN_PANEL, width))
 }
 
 interface ProjectShellProps {
@@ -147,457 +178,41 @@ interface ProjectShellProps {
   children: ReactNode
 }
 
-// ── Activity Bar (VS Code-style icon strip) ────────────────────────────────
+// ── Right-hand File Details Panel ───────────────────────────────────────────
 
-interface ActivityBarProps {
-  chrome: ShellChrome
-  items: ActivityItem[]
-  activeView: PrimaryView | null
-  onViewChange: (view: PrimaryView) => void
-}
-
-interface ActivityItem {
-  id: PrimaryView
-  icon: AppIconType
-  label: string
-  shortcut?: string
-  /** A count or short fact shown beside the section on the sidebar's home list. */
-  meta?: string
-}
-
-const PRIMARY_ACTIVITIES: ActivityItem[] = [
-  { id: "explorer", icon: FolderTreeIcon, label: "Explorer", shortcut: "⌘E" },
-  { id: "legend", icon: LayersIcon, label: "Districts" },
-  { id: "filters", icon: ListFilterIcon, label: "File types" },
-  { id: "commits", icon: GitCommitHorizontalIcon, label: "Commits" },
-  { id: "agents", icon: RobotIcon, label: "Agents" },
-]
-
-/** The sections this project can show: Commits needs a GitHub repository. */
-function activitiesFor(repoUrl?: string): ActivityItem[] {
-  const hasGithub = !!repoUrl?.startsWith("http")
-  return PRIMARY_ACTIVITIES.filter((item) => item.id !== "commits" || hasGithub)
-}
-
-// Pinned to the bottom of the rail and of the sidebar's home list.
-const SETTINGS_ACTIVITY: ActivityItem = { id: "settings", icon: SettingsIcon, label: "Settings", shortcut: "⌘," }
-
-function ActivityBar({ chrome, items, activeView, onViewChange }: ActivityBarProps) {
-  // The collapsed sidebar, as in Ghostly: a 76px rail of 40px rounded squares on
-  // the window frame (the macOS window buttons sit above it). Clicking one opens
-  // the sidebar on that panel.
-  const reserveLights = useReserveTrafficLights()
-  const button = (item: ActivityItem) => {
-    const active = activeView === item.id
-    const label = `${item.label}${item.shortcut ? ` (${item.shortcut})` : ""}`
-    return (
-      <button
-        key={item.id}
-        type="button"
-        onClick={() => onViewChange(item.id)}
-        title={label}
-        aria-label={label}
-        aria-pressed={active}
-        className={cn(
-          "flex size-10 items-center justify-center rounded-[10px] transition-[color,background-color,transform] duration-150 ease-[cubic-bezier(.2,.8,.2,1)] active:scale-[0.97]",
-          active ? "bg-(--bg-raised) text-(--cream)" : "text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
-        )}
-      >
-        <AppIcon icon={item.icon} className="size-[18px]" active={active} />
-      </button>
-    )
-  }
-  const group = "flex flex-col items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg) p-1"
-
-  // On macOS the rail is wide enough that the window buttons sit inside it,
-  // clear of the page card; the panel icons sit in a card-style block below them.
-  return (
-    <nav
-      aria-label="Side panels"
-      data-tauri-drag-region
-      className="hidden shrink-0 flex-col items-center pb-2 md:flex"
-      style={{ width: reserveLights ? 92 : 64, paddingTop: reserveLights ? TRAFFIC_LIGHTS_HEIGHT + 6 : 8 }}
-    >
-      <div className={group}>
-        <div className="flex size-10 items-center justify-center"><SidebarToggle chrome={chrome} /></div>
-        <span className="h-px w-6 bg-(--border-pixel)" aria-hidden="true" />
-        {items.map(button)}
-      </div>
-      <div data-tauri-drag-region className="flex-1" />
-      <div className={group}>
-        <div className="flex size-10 items-center justify-center"><ThemeToggle /></div>
-        {chrome.securityEnabled && <div className="flex size-10 items-center justify-center"><SecurityButton chrome={chrome} /></div>}
-        <div className="flex size-10 items-center justify-center">
-          <button type="button" className={shellIconButton} title="Help and shortcuts (?)" aria-label="Help and shortcuts" onClick={chrome.onHelp}>
-            <AppIcon icon={CircleHelpIcon} />
-          </button>
-        </div>
-        {button(SETTINGS_ACTIVITY)}
-      </div>
-    </nav>
-  )
-}
-
-// ── Sidebar (open) ──────────────────────────────────────────────────────────
-
-const navRow =
-  "group flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13.5px] text-(--cream-dark) transition-[color,background-color,transform] duration-150 hover:bg-(--bg-raised) hover:text-(--cream) active:scale-[0.99]"
-
-/** One line of the sidebar's home list: an icon, a name, and what is behind it. */
-function NavRow({
-  icon,
-  label,
-  meta,
-  trailing,
-  onClick,
-  href,
-  title,
-}: {
-  icon: AppIconType
-  label: string
-  meta?: ReactNode
-  /** Replaces the "go in" chevron, e.g. an external-link arrow or a key hint. */
-  trailing?: ReactNode
-  onClick?: () => void
-  href?: string
-  title?: string
-}) {
-  const body = (
-    <>
-      <AppIcon icon={icon} className="size-[18px] shrink-0 text-(--muted) transition-colors group-hover:text-(--cream)" />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {meta !== undefined && <span className="shrink-0 text-[12px] tabular-nums text-(--muted)">{meta}</span>}
-      {trailing ?? <AppIcon icon={ChevronRightIcon} className="size-3 shrink-0 text-(--dim) transition-colors group-hover:text-(--cream-dark)" />}
-    </>
-  )
-  if (href) {
-    return (
-      <a href={href} target="_blank" rel="noopener noreferrer" title={title} className={navRow}>
-        {body}
-      </a>
-    )
-  }
-  return (
-    <button type="button" onClick={onClick} title={title} className={navRow}>
-      {body}
-    </button>
-  )
-}
-
-function NavGroupLabel({ children }: { children: string }) {
-  return <p className="px-2.5 pb-1 pt-3 text-[11px] font-medium text-(--muted)">{children}</p>
-}
-
-/** The sidebar's first screen: the sections you can go into, then the project's tools. */
-function SidebarHome({ chrome, items, onSelect }: { chrome: ShellChrome; items: ActivityItem[]; onSelect: (view: PrimaryView) => void }) {
-  const hasRepoLink = !!chrome.repoUrl?.startsWith("http")
-  const hasScan = !!chrome.securityEnabled && !!chrome.onSecurityClick
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <nav aria-label="Sections" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 scroll-thin">
-        <NavGroupLabel>Browse</NavGroupLabel>
-        {items.map((item) => (
-          <NavRow key={item.id} icon={item.icon} label={item.label} meta={item.meta} onClick={() => onSelect(item.id)} title={item.shortcut ? `${item.label} (${item.shortcut})` : item.label} />
-        ))}
-
-        <NavGroupLabel>Tools</NavGroupLabel>
-        <NavRow icon={SearchIcon} label="Search files" onClick={chrome.onSearch} trailing={<kbd className="shrink-0 font-sans text-[11px] text-(--muted)">/</kbd>} />
-        {hasScan && (
-          <NavRow
-            icon={ShieldCheckIcon}
-            label="Security scan"
-            onClick={chrome.onSecurityClick}
-            meta={chrome.securityRunning ? "Running" : "Beta"}
-            trailing={chrome.securityRunning ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" /> : undefined}
-          />
-        )}
-        {hasRepoLink && (
-          <NavRow icon={ArrowUpRightIcon} label="Open on GitHub" href={chrome.repoUrl} trailing={<span />} />
-        )}
-        <NavRow icon={CircleHelpIcon} label="Help and shortcuts" onClick={chrome.onHelp} trailing={<kbd className="shrink-0 font-sans text-[11px] text-(--muted)">?</kbd>} />
-        {!!chrome.warnings?.length && (
-          <div
-            className="mt-2 flex items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--sev-med)_12%,transparent)] px-2.5 py-2 text-[12px] leading-snug text-(--sev-med)"
-            title={`${chrome.warnings.slice(0, 10).join("\n")}${chrome.warnings.length > 10 ? "\n…" : ""}`}
-          >
-            <AppIcon icon={TriangleAlertIcon} className="mt-px size-3.5 shrink-0" />
-            {chrome.warnings.length === 1 ? "1 file could not be parsed" : `${chrome.warnings.length.toLocaleString()} files could not be parsed`}
-          </div>
-        )}
-      </nav>
-
-      <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
-        <div className="min-w-0 flex-1">
-          <NavRow icon={SETTINGS_ACTIVITY.icon} label={SETTINGS_ACTIVITY.label} onClick={() => onSelect("settings")} title="Settings (⌘,)" />
-        </div>
-        <ThemeToggle />
-      </div>
-    </div>
-  )
-}
-
-function SidebarColumn({
-  chrome,
-  items,
-  activeView,
-  onSelect,
-  width,
-  children,
-}: {
-  chrome: ShellChrome
-  items: ActivityItem[]
-  activeView: PrimaryView
-  onSelect: (view: PrimaryView) => void
-  width: number
-  children: ReactNode
-}) {
-  // A single column on the window frame. Its first screen lists the sections;
-  // picking one replaces the list with that section, and its header leads back.
-  // Collapsed, the column becomes the ActivityBar rail.
-  return (
-    <aside style={{ width }} className="hidden shrink-0 flex-col overflow-hidden pb-2 md:flex">
-      <SidebarHeader chrome={chrome} />
-      {activeView === "home" ? (
-        <SidebarHome chrome={chrome} items={items} onSelect={onSelect} />
-      ) : (
-        <div key={activeView} className="cc-drill-in flex min-h-0 flex-1 flex-col">{children}</div>
-      )}
-    </aside>
-  )
-}
-
-// ── Primary Sidebar Panel Content ───────────────────────────────────────────
-
-function PrimaryPanelContent({
-  view,
-  onBack,
-  searchFocusKey,
+function SecondaryPanel({
   snapshot,
-  explorerSnapshot,
-  repoUrl,
+  width,
+  onWidthChange,
 }: {
-  view: PrimaryView
-  onBack: () => void
-  searchFocusKey: number
   snapshot: CitySnapshot
-  explorerSnapshot: CitySnapshot
-  repoUrl?: string
+  width: number
+  onWidthChange: (w: number) => void
 }) {
-  const searchQuery = useCityStore((s) => s.searchQuery)
-  const setSearch = useCityStore((s) => s.setSearch)
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  // "/" and ⌘F open Explorer with its search box focused.
-  useEffect(() => {
-    if (view !== "explorer" || searchFocusKey === 0) return
-    const id = window.setTimeout(() => {
-      inputRef.current?.focus()
-      inputRef.current?.select()
-    }, 50)
-    return () => window.clearTimeout(id)
-  }, [view, searchFocusKey])
-
-  switch (view) {
-    case "home":
-      return null
-    case "explorer":
-      return (
-        <>
-          <PanelHeader onBack={onBack} title="Explorer" subtitle={`${explorerSnapshot.files.length.toLocaleString()} files`} action={<NewFileButton />} />
-          <div className="shrink-0 px-2.5 pb-2 pt-0.5">
-            <div className="group relative">
-              <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) transition-colors group-focus-within:text-(--cream)" />
-              <input
-                ref={inputRef}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Escape" && searchQuery) { e.stopPropagation(); setSearch("") } }}
-                placeholder="Search files"
-                aria-label="Search files"
-                className="h-8 w-full rounded-[10px] border border-transparent bg-(--bg-card) pl-8 pr-8 text-[13px] text-(--cream) outline-none transition-colors placeholder:text-(--muted) focus:border-(--border-light) [&::-webkit-search-cancel-button]:hidden"
-              />
-              {searchQuery ? (
-                <button onClick={() => setSearch("")} aria-label="Clear search" title="Clear search (Esc)" className="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:text-(--cream)">
-                  <AppIcon icon={XIcon} className="size-3.5" />
-                </button>
-              ) : (
-                <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-(--muted)">/</kbd>
-              )}
-            </div>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <FileTree snapshot={explorerSnapshot} selectionSnapshot={snapshot} filterQuery={searchQuery} />
-          </div>
-        </>
-      )
-    case "filters":
-      return (
-        <>
-          <PanelHeader onBack={onBack} title="File types" subtitle={`${explorerSnapshot.files.length.toLocaleString()} files`} />
-          <ExtensionFilter snapshot={explorerSnapshot} />
-        </>
-      )
-    case "legend":
-      return (
-        <>
-          <PanelHeader onBack={onBack} title="Districts" subtitle={`${snapshot.districts.length}`} />
-          <DistrictLegend snapshot={snapshot} />
-        </>
-      )
-    case "settings":
-      return (
-        <>
-          <PanelHeader onBack={onBack} title="Settings" />
-          <SettingsPanel />
-        </>
-      )
-    case "agents":
-      return (
-        <>
-          <PanelHeader onBack={onBack} title="Agents" subtitle="Beta" />
-          <AgentsPanel snapshot={snapshot} />
-        </>
-      )
-    case "commits":
-      return (
-        <>
-          <PanelHeader onBack={onBack} title="Commits" />
-          {repoUrl && <CommitTimeline repoUrl={repoUrl} />}
-        </>
-      )
-  }
-}
-
-/** Top of a section: the way back to the section list, the section's name, a count, an action. */
-function PanelHeader({ title, subtitle, action, onBack }: { title: string; subtitle?: string; action?: ReactNode; onBack: () => void }) {
-  return (
-    <div className="flex h-10 shrink-0 items-center gap-1 pl-1.5 pr-3">
-      <button
-        type="button"
-        onClick={onBack}
-        title="All sections"
-        aria-label={`Back to all sections from ${title}`}
-        className="group flex h-7 min-w-0 items-center gap-1 rounded-[8px] pl-1 pr-2 text-[13.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised)"
-      >
-        <AppIcon icon={ChevronLeftIcon} className="size-3.5 shrink-0 text-(--muted) transition-colors group-hover:text-(--cream)" />
-        <span className="truncate">{title}</span>
-      </button>
-      <span className="flex-1" />
-      {subtitle && <span className="text-[12px] tabular-nums text-(--muted)">{subtitle}</span>}
-      {action}
-    </div>
-  )
-}
-
-// ── Secondary Panel (right) ─────────────────────────────────────────────────
-
-function SecondaryPanel({ snapshot, width, onWidthChange }: { snapshot: CitySnapshot; width: number; onWidthChange: (width: number) => void }) {
   const selectedFile = useCityStore((s) => s.selectedFile)
-
-  if (!selectedFile) return null
+  const activeTab = useEditorStore((s) => s.active)
+  if (!selectedFile || activeTab !== null) return null
 
   return (
     <>
       <ResizeHandle side="right" width={width} onWidthChange={onWidthChange} />
-      <div style={{ width }} className="hidden shrink-0 flex-col overflow-hidden md:flex">
+      <aside
+        style={{ width }}
+        className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex"
+      >
         <SidePanel snapshot={snapshot} />
-      </div>
+      </aside>
     </>
   )
 }
 
-// ── Card top bar (the page's title and its controls) ─────────────────────
-
-/** Everything the old card top bar held; now rendered in the sidebar. */
-interface ShellChrome {
-  sidebarOpen: boolean
-  onToggleSidebar: () => void
-  onSearch: () => void
-  projectName: string
-  repoUrl?: string
-  actions?: ReactNode
-  onSecurityClick?: () => void
-  securityActive?: boolean
-  securityEnabled?: boolean
-  securityRunning?: boolean
-  onHelp: () => void
-  /** Files the analysis could not parse; listed in the sidebar when there are any. */
-  warnings?: string[]
-}
-
-function SidebarToggle({ chrome }: { chrome: ShellChrome }) {
-  return (
-    <button
-      type="button"
-      className={shellIconButton}
-      title={chrome.sidebarOpen ? "Hide sidebar (L)" : "Show sidebar (L)"}
-      aria-label={chrome.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-      aria-pressed={chrome.sidebarOpen}
-      onClick={chrome.onToggleSidebar}
-    >
-      <AppIcon icon={PanelLeftIcon} />
-    </button>
-  )
-}
-
-function SecurityButton({ chrome }: { chrome: ShellChrome }) {
-  if (!chrome.securityEnabled || !chrome.onSecurityClick) return null
-  return (
-    <button
-      type="button"
-      onClick={chrome.onSecurityClick}
-      title={chrome.securityRunning ? "Security scan running" : "Security scan"}
-      aria-label="Security scan"
-      aria-pressed={!!chrome.securityActive}
-      className={cn(shellIconButton, "relative aria-pressed:bg-(--bg-raised)")}
-    >
-      <AppIcon icon={ShieldCheckIcon} />
-      {chrome.securityRunning && (
-        <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
-      )}
-    </button>
-  )
-}
-
-/**
- * Top of the open sidebar: the window-button row (sidebar toggle, back, forward
- * beside the macOS buttons), then the project's name and its actions.
- */
-function SidebarHeader({ chrome }: { chrome: ShellChrome }) {
-  const reserveLights = useReserveTrafficLights()
-  return (
-    <div className="shrink-0">
-      <div
-        data-tauri-drag-region
-        className="flex h-[38px] items-center justify-end pr-2"
-        style={{ paddingLeft: reserveLights ? 82 : 8 }}
-      >
-        <FrameNav>
-          <SidebarToggle chrome={chrome} />
-        </FrameNav>
-      </div>
-      <div className="flex items-center gap-2 px-3.5 pb-2 pt-1">
-        <Link href="/dashboard" aria-label="All cities" title="All cities" className="shrink-0 opacity-90 transition-opacity hover:opacity-100">
-          <LogoMark className="size-[18px]" />
-        </Link>
-        <span className="min-w-0 flex-1 truncate text-[14px] font-medium tracking-[-0.01em] text-(--cream)" title={chrome.projectName}>
-          {chrome.projectName}
-        </span>
-        <div className="flex shrink-0 items-center">{chrome.actions}</div>
-      </div>
-    </div>
-  )
-}
-
-// ── Canvas toolbar (floating over the city) ─────────────────────────────
+// ── Canvas Toolbar (floating over City view only) ───────────────────────────
 
 const menuContent =
-  "z-50 min-w-[232px] rounded-[14px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg) outline-none"
+  "z-50 min-w-[232px] rounded-[12px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg) outline-none"
 const menuItem =
-  "flex cursor-pointer items-center gap-2.5 rounded-[9px] px-2 py-1.5 outline-none transition-colors data-[highlighted]:bg-(--bg-raised)"
+  "flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 outline-none transition-colors data-[highlighted]:bg-(--bg-raised)"
 
-/** A toolbar button that names the current choice and opens the list of choices. */
 function ToolbarMenu<K extends string>({
   label,
   icon,
@@ -615,19 +230,20 @@ function ToolbarMenu<K extends string>({
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
+        <Button
+          variant="quiet"
+          size="xs"
+          leadingIcon={current?.icon ?? icon}
+          trailingIcon={ChevronDownIcon}
           aria-label={`${label}: ${current?.label}`}
           title={label}
-          className="cc-seg-btn gap-1.5 pl-2.5 pr-2 data-[state=open]:bg-(--bg-on) data-[state=open]:text-(--cream)"
+          className="h-7 rounded-lg px-2 data-[state=open]:bg-(--bg-on) data-[state=open]:text-(--cream)"
         >
-          <AppIcon icon={current?.icon ?? icon} />
-          <span className="hidden text-(--cream) @[520px]:inline">{current?.label}</span>
-          <AppIcon icon={ChevronDownIcon} className="!size-3 text-(--muted)" />
-        </button>
+          <span className="hidden @[520px]:inline">{current?.label}</span>
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="center" sideOffset={10} className={menuContent}>
+        <DropdownMenu.Content align="center" sideOffset={8} className={menuContent}>
           <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">{label}</DropdownMenu.Label>
           <DropdownMenu.RadioGroup value={value} onValueChange={(key) => onChange(key as K)}>
             {options.map((o) => (
@@ -636,7 +252,7 @@ function ToolbarMenu<K extends string>({
                   <span className="text-[13px] font-medium text-(--cream)">{o.label}</span>
                   <span className="truncate text-[11.5px] text-(--muted)">{o.hint}</span>
                 </span>
-                {o.shortcut && <kbd className="shrink-0 rounded-[5px] bg-(--bg-raised) px-1.5 py-px font-sans text-[11px] text-(--cream-dark)">{o.shortcut}</kbd>}
+                {o.shortcut && <Kbd className="shrink-0">{o.shortcut}</Kbd>}
                 <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
                   <DropdownMenu.ItemIndicator>
                     <AppIcon icon={CheckIcon} className="size-3.5" />
@@ -658,40 +274,31 @@ function CanvasToolbar() {
   const setLayoutMode = useCityStore((s) => s.setLayoutMode)
   const viewDimension = useCityStore((s) => s.viewDimension)
   const setViewDimension = useCityStore((s) => s.setViewDimension)
-  const agentMode = useCityStore((s) => s.agentMode)
-  const setAgentMode = useCityStore((s) => s.setAgentMode)
-  const workingAgents = useAgentActivity().sessions.filter((session) => session.active).length
   const flat = { background: "transparent", padding: 0 }
 
-  // One small floating pill: the view switch, then two menus that each show
-  // their current choice (how files are grouped, what the colours mean).
+  // Concentric curved floating pill toolbar with BoardUI sliding SegmentedControl.
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
-      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-full border border-(--border-pixel) bg-[color-mix(in_srgb,var(--bg-card)_88%,transparent)] p-1 shadow-(--shadow-lg) backdrop-blur-md">
-        <div className="cc-seg" style={flat} role="group" aria-label="View">
+      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
+        <SegmentedControl
+          aria-label="View"
+          variant="plain"
+          selectedKeys={new Set([viewDimension])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "3d" || first === "2d" || first === "network") setViewDimension(first)
+          }}
+        >
           {VIEWS.map(({ key, label, icon }) => (
-            <button key={key} onClick={() => setViewDimension(key)} aria-pressed={viewDimension === key} aria-label={`${label} view`} title={`${label} view`} className="cc-seg-btn">
-              <AppIcon icon={icon} active={viewDimension === key} />
+            <SegmentedControlItem key={key} id={key} className="h-7 gap-1.5 px-2.5 text-[12px]">
+              <AppIcon icon={icon} className="size-3.5" active={viewDimension === key} />
               <span className="hidden @[640px]:inline">{label}</span>
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
         <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} options={LAYOUTS} onChange={setLayoutMode} />
         <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} options={MODES} onChange={setMode} />
-        <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={() => setAgentMode(!agentMode)}
-          aria-pressed={agentMode}
-          title={agentMode ? "Agent mode is on: showing what Claude and Codex are working on" : "Agent mode: show what Claude and Codex are working on"}
-          aria-label="Agent mode"
-          className="cc-seg-btn relative gap-1.5 px-2.5"
-        >
-          <AppIcon icon={RobotIcon} active={agentMode} />
-          <span className="hidden @[760px]:inline">Agents</span>
-          {workingAgents > 0 && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />}
-        </button>
       </div>
     </div>
   )
@@ -699,14 +306,44 @@ function CanvasToolbar() {
 
 // ── Project Shell ───────────────────────────────────────────────────────────
 
-export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectName, projectId, projectRoot, repoUrl, navbarActions, onFilesChanged, children }: ProjectShellProps) {
+export function ProjectShell({
+  snapshot,
+  explorerSnapshot = snapshot,
+  projectName,
+  projectId,
+  projectRoot,
+  repoUrl,
+  navbarActions,
+  onFilesChanged,
+  children,
+}: ProjectShellProps) {
   useEditorBridge(onFilesChanged)
-  const [activeView, setActiveView] = useState<PrimaryView | null>("home")
-  const [searchFocusKey, setSearchFocusKey] = useState(0)
+  const router = useRouter()
+  const reserveLights = useReserveTrafficLights()
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [primaryWidth, setPrimaryWidth] = useState(260)
+  const [primaryWidth, setPrimaryWidth] = useState(250)
   const [secondaryWidth, setSecondaryWidth] = useState(280)
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const [assistantExpanded, setAssistantExpanded] = useState(false)
+  const [assistantWidth, setAssistantWidth] = useState(420)
   const selectedFile = useCityStore((s) => s.selectedFile)
+  const selectFile = useCityStore((s) => s.selectFile)
+  const openTabs = useEditorStore((s) => s.tabs)
+  const activeTab = useEditorStore((s) => s.active)
+  const activateTab = useEditorStore((s) => s.activate)
+  const openTab = useEditorStore((s) => s.open)
+
+  const { data: recentProjects = [] } = useQuery({
+    queryKey: ["project-switcher-list"],
+    queryFn: async () => {
+      const list = await fetchProjects()
+      return list.filter((p) => p.status === "COMPLETED").slice(0, 12)
+    },
+    staleTime: 30_000,
+  })
 
   // Security scan state
   const [securityOpen, setSecurityOpen] = useState(false)
@@ -719,19 +356,12 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
   const canScan = isDesktop && !!projectId && !!projectRoot
 
   const runSecurityScan = useCallback(async () => {
-    if (!canScan || !projectId || !projectRoot) return
-
-    // If already running, just open the panel
-    if (securityLoading) return
-
-    // Cancel any previous poll
+    if (!canScan || !projectId || !projectRoot || securityLoading) return
     stopPollRef.current?.()
     setSecurityLoading(true)
     setSecurityError(null)
-
     try {
       await startSecurityScan(projectId, projectRoot)
-
       stopPollRef.current = pollSecurityScan(
         projectId,
         (result) => setSecurityResult(result),
@@ -745,11 +375,11 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
   }, [securityLoading, canScan, projectId, projectRoot])
 
   const handleSecurityClick = useCallback(() => {
-    // Closing the panel never cancels a running scan; reopening shows its progress.
     if (securityOpen) {
       setSecurityOpen(false)
       return
     }
+    setAssistantOpen(false)
     setSecurityOpen(true)
     void runSecurityScan()
   }, [securityOpen, runSecurityScan])
@@ -758,8 +388,6 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
     setSecurityOpen(false)
   }, [])
 
-  // A different project (or a refresh that saved a new one) starts with no scan state;
-  // the cleanup also stops the poll on unmount.
   useEffect(() => {
     setSecurityResult(null)
     setSecurityLoading(false)
@@ -771,30 +399,42 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
     }
   }, [projectId])
 
-  const handleViewChange = useCallback((view: PrimaryView) => {
-    setActiveView((prev) => (prev === view ? null : view))
-  }, [])
-
-  const openSearch = useCallback(() => {
-    setActiveView("explorer")
-    setSearchFocusKey((k) => k + 1)
-  }, [])
-
-  // File details and the security report share the right-hand slot: picking a
-  // file brings its details back in front of an open security report.
   useEffect(() => {
     if (selectedFile) setSecurityOpen(false)
   }, [selectedFile])
 
-  // Keyboard shortcuts for activity bar
+  const openSearch = useCallback(() => {
+    setSearchOpen(true)
+  }, [])
+
+  const toggleSearch = useCallback(() => {
+    setSearchOpen((v) => !v)
+  }, [])
+
+  const recentSearchPaths = useMemo(
+    () => openTabs.map((t) => t.path),
+    [openTabs],
+  )
+
+  const handleSearchSelect = useCallback(
+    (relPath: string, line?: number) => {
+      const idx = snapshot.files.findIndex((f) => f.path === relPath)
+      selectFile(relPath, idx >= 0 ? idx : undefined)
+      openTab(relPath, line ? `#L${line}` : null)
+    },
+    [snapshot.files, selectFile, openTab],
+  )
+
+  // Keyboard shortcuts
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase()
-        if (key === "e") { e.preventDefault(); handleViewChange("explorer"); return }
-        // Inside the code editor ⌘F is CodeMirror's own find.
+        if (key === "b" || key === "e") { e.preventDefault(); setSidebarOpen((v) => !v); return }
+        if (key === "p") { e.preventDefault(); openSearch(); return }
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
-        if (key === ",") { e.preventDefault(); handleViewChange("settings"); return }
+        if (key === ",") { e.preventDefault(); setSettingsOpen((v) => !v); return }
+        if (key === "j") { e.preventDefault(); setAssistantOpen((v) => !v); return }
       }
       if (isTypingTarget(e)) return
       if (e.key === "/") {
@@ -809,93 +449,309 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
       }
       if (e.key === "l" || e.key === "L") {
         e.preventDefault()
-        setActiveView((prev) => prev ? null : "home")
+        setSidebarOpen((v) => !v)
       }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [handleViewChange, openSearch])
+  }, [openSearch])
 
   const showSecurityPanel = securityOpen && canScan
-  const agentMode = useCityStore((s) => s.agentMode)
-  const workingAgents = useAgentActivity().sessions.filter((session) => session.active).length
-  const fileTypeCount = useMemo(() => new Set(explorerSnapshot.files.map((f) => getExtension(f.path))).size, [explorerSnapshot.files])
-  const activities = activitiesFor(repoUrl).map((item) => ({
-    ...item,
-    meta:
-      item.id === "explorer" ? explorerSnapshot.files.length.toLocaleString()
-      : item.id === "legend" ? String(snapshot.districts.length)
-      : item.id === "filters" ? String(fileTypeCount)
-      : item.id === "agents" ? (workingAgents > 0 ? `${workingAgents} working` : agentMode ? "On" : "Beta")
-      : undefined,
-  }))
-  const chrome: ShellChrome = {
-    sidebarOpen: !!activeView,
-    onToggleSidebar: () => setActiveView((prev) => (prev ? null : "home")),
-    onSearch: openSearch,
-    projectName,
-    repoUrl,
-    actions: navbarActions,
-    onSecurityClick: handleSecurityClick,
-    securityActive: securityOpen,
-    securityEnabled: canScan,
-    securityRunning: securityLoading,
-    onHelp: () => setHelpOpen(true),
-    warnings: snapshot.warnings,
-  }
+  const showDockedAssistant = assistantOpen && !assistantExpanded
+  const rightOpen = showDockedAssistant || showSecurityPanel || Boolean(selectedFile)
+
+  const clampAssistant = useCallback(
+    (w: number) => {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1280
+      const other = sidebarOpen ? primaryWidth : 0
+      const maxForViewport = Math.max(320, vw - other - MIN_CANVAS - 24)
+      setAssistantWidth(Math.min(580, maxForViewport, Math.max(320, w)))
+    },
+    [sidebarOpen, primaryWidth]
+  )
+  const clampPrimary = useCallback(
+    (w: number) => setPrimaryWidth(clampPanel(w, rightOpen ? (showDockedAssistant ? assistantWidth : secondaryWidth) : 0)),
+    [assistantWidth, rightOpen, secondaryWidth, showDockedAssistant]
+  )
+  const clampSecondary = useCallback(
+    (w: number) => setSecondaryWidth(clampPanel(w, sidebarOpen ? primaryWidth : 0)),
+    [sidebarOpen, primaryWidth]
+  )
+
+  useEffect(() => {
+    const onResize = () => {
+      setPrimaryWidth((w) => clampPanel(w, rightOpen ? secondaryWidth : 0))
+      setSecondaryWidth((w) => clampPanel(w, sidebarOpen ? primaryWidth : 0))
+    }
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [sidebarOpen, primaryWidth, rightOpen, secondaryWidth])
 
   return (
-    // Ghostly's frame: the rail and side panel run to the top of the window on the
-    // near-black frame, and the page is a rounded card beside them, 8px from the edges.
     <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
       <FileDialogs />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
-      <div className="flex min-h-0 flex-1">
-        {/* Sidebar: one column when open, the icon rail when collapsed */}
-        {activeView ? (
+
+      {/* Settings Dialog (opened from bottom-left Settings button or ⌘,) */}
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogContent className="max-w-[420px] p-0">
+          <DialogHeader className="border-b border-(--border-pixel) px-4 py-3">
+            <DialogTitle className="text-[14px] font-medium">Settings</DialogTitle>
+          </DialogHeader>
+          <div className="max-h-[70vh] overflow-y-auto p-1">
+            <SettingsPanel />
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Sculpted macOS titlebar with top-right pill dock */}
+      <header
+        data-tauri-drag-region
+        className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) pr-2.5"
+        style={{ paddingLeft: reserveLights ? 80 : 12 }}
+      >
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={PanelLeftIcon}
+            title={sidebarOpen ? "Hide explorer (⌘B)" : "Show explorer (⌘B)"}
+            aria-label={sidebarOpen ? "Hide explorer" : "Show explorer"}
+            aria-pressed={sidebarOpen}
+            onClick={() => setSidebarOpen((v) => !v)}
+          />
+          <FrameNav />
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={SearchIcon}
+            title="Search files & code (⌘K)"
+            aria-label="Search files and code"
+            aria-pressed={searchOpen}
+            onClick={toggleSearch}
+          />
+        </div>
+
+        <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
+
+        {/* Project switcher dropdown — never unexpectedly exits to main menu */}
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <Button variant="quiet" size="small" title="Switch project" className="shrink-0 data-[state=open]:bg-background-secondary-default">
+              <ProjectIcon name={projectName} repoUrl={repoUrl} className="size-[18px]" />
+              <span className="max-w-[150px] truncate">{projectName}</span>
+              <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="start"
+              sideOffset={6}
+              className="z-50 min-w-[210px] max-w-[280px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+            >
+              {activeTab !== null && (
+                <>
+                  <DropdownMenu.Item
+                    onSelect={() => activateTab(null)}
+                    className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
+                  >
+                    <LogoMark className="size-4 rounded-[4px]" />
+                    <span>Show 3D City</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+                </>
+              )}
+              {recentProjects.length > 0 && (
+                <div className="max-h-[240px] overflow-y-auto scroll-thin">
+                  {recentProjects.map((p) => {
+                    const label = p.name.includes("/") ? p.name.split("/").pop() ?? p.name : p.name
+                    const isCurrent = p.id === projectId
+                    return (
+                      <DropdownMenu.Item
+                        key={p.id}
+                        onSelect={() => {
+                          if (!isCurrent) router.push(`/project?id=${encodeURIComponent(p.id)}`)
+                        }}
+                        className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                      >
+                        <ProjectIcon name={label} repoUrl={p.repoUrl} className="size-4 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                        {isCurrent && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0 text-primary" />}
+                      </DropdownMenu.Item>
+                    )
+                  })}
+                </div>
+              )}
+              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+              <DropdownMenu.Item asChild>
+                <Link
+                  href="/dashboard"
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--muted) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                >
+                  <AppIcon icon={LayoutGridIcon} className="size-3.5" />
+                  <span>All cities</span>
+                </Link>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+
+        {/* Pill tab strip directly inside the unified titlebar */}
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+          <EditorTabStrip embedded />
+        </div>
+
+        {/* Compact top-right pill dock */}
+        <div className="flex h-7.5 shrink-0 items-center gap-0.5 rounded-full border border-(--border-pixel) bg-(--bg) p-0.5">
+          {navbarActions}
+          <Button
+            variant="quiet"
+            size="xs"
+            leadingIcon={RobotIcon}
+            onClick={() => {
+              setAssistantOpen((v) => {
+                const next = !v
+                if (next) setSecurityOpen(false)
+                return next
+              })
+            }}
+            aria-pressed={assistantOpen}
+            title="Atlas · CodeCity Assistant (⌘J)"
+            aria-label="Atlas Assistant"
+            className={cx(
+              "h-6 rounded-full px-2 text-[12px] font-medium",
+              assistantOpen && "bg-primary/12 text-(--cream) hover:bg-primary/16"
+            )}
+          >
+            <span className="hidden sm:inline">Atlas</span>
+          </Button>
+          {canScan && (
+            <Button
+              variant="quiet"
+              size="xs"
+              iconOnly
+              leadingIcon={ShieldCheckIcon}
+              onClick={handleSecurityClick}
+              title={securityLoading ? "Security scan running" : "Security scan"}
+              aria-label="Security scan"
+              aria-pressed={securityOpen}
+              className={cx("relative rounded-full overflow-visible", securityOpen && "bg-background-tertiary-default")}
+            >
+              {securityLoading && (
+                <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary" />
+              )}
+            </Button>
+          )}
+          <ThemeToggle size="xs" className="rounded-full" />
+        </div>
+      </header>
+
+      {/* Sculpted curved bento workspace: Stacked Left Capsules | Curved Stage | Curved Right Panel */}
+      <div className="flex min-h-0 flex-1 px-2 pb-2">
+        {sidebarOpen && (
           <>
-            <SidebarColumn chrome={chrome} items={activities} activeView={activeView} onSelect={setActiveView} width={primaryWidth}>
-              <PrimaryPanelContent view={activeView} onBack={() => setActiveView("home")} searchFocusKey={searchFocusKey} snapshot={snapshot} explorerSnapshot={explorerSnapshot} repoUrl={repoUrl} />
-            </SidebarColumn>
-            <ResizeHandle side="left" width={primaryWidth} onWidthChange={setPrimaryWidth} />
-          </>
-        ) : (
-          <ActivityBar chrome={chrome} items={activities} activeView={activeView} onViewChange={handleViewChange} />
-        )}
+            <div
+              style={{ width: primaryWidth }}
+              className="flex shrink-0 flex-col gap-2 overflow-hidden"
+            >
+              {/* Top left capsule: Clean file tree */}
+              <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
+                {/* File tree */}
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <FileTree
+                    snapshot={explorerSnapshot}
+                    selectionSnapshot={snapshot}
+                    rootName={projectName}
+                    repoUrl={repoUrl}
+                  />
+                </div>
+              </aside>
 
-        {/* The page card */}
-        <section
-          className="relative my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-(--border-pixel) bg-(--bg) max-md:ml-2"
-          style={{ backgroundImage: "var(--ground-lit)" }}
-        >
-
-          <div className="flex min-h-0 flex-1">
-            {/* Canvas */}
-            <div className="@container flex min-w-0 flex-1 flex-col overflow-hidden">
-              <EditorTabStrip />
-              <div className="relative flex-1 overflow-hidden">
-                <CanvasToolbar />
-                {children}
-                <CityTooltip snapshot={snapshot} />
-                <EditorPane />
+              {/* Bottom left capsule: Settings */}
+              <div className="shrink-0 rounded-[16px] border border-(--border-pixel) bg-(--bg) p-1.5">
+                <Button
+                  variant="quiet"
+                  size="small"
+                  leadingIcon={SettingsIcon}
+                  onClick={() => setSettingsOpen(true)}
+                  className="w-full justify-start"
+                >
+                  Settings
+                </Button>
               </div>
             </div>
+            <ResizeHandle side="left" width={primaryWidth} onWidthChange={clampPrimary} />
+          </>
+        )}
 
-            {/* File details; the security report takes this slot while open */}
-            {!showSecurityPanel && (
-              <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={setSecondaryWidth} />
-            )}
-            {showSecurityPanel && (
-              <>
-                <ResizeHandle side="right" width={secondaryWidth} onWidthChange={setSecondaryWidth} />
-                <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden md:flex">
-                  <SecuritySidebar result={securityResult} loading={securityLoading} error={securityError} onRetry={canScan ? runSecurityScan : undefined} onClose={handleSecurityClose} />
-                </div>
-              </>
+        {/* Main curved canvas / editor stage */}
+        <section className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
+          <div className="relative flex-1 overflow-hidden">
+            <CanvasToolbar />
+            {children}
+            <CityTooltip snapshot={snapshot} />
+            <EditorPane projectName={projectName} />
+            {assistantOpen && assistantExpanded && (
+              <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
+                <AssistantPanel
+                  projectId={projectId}
+                  projectName={projectName}
+                  expanded
+                  onToggleExpand={() => setAssistantExpanded(false)}
+                  onClose={() => {
+                    setAssistantOpen(false)
+                    setAssistantExpanded(false)
+                  }}
+                  onRunSecurityScan={canScan ? handleSecurityClick : undefined}
+                />
+              </div>
             )}
           </div>
         </section>
+
+        {/* Right-hand sculpted panel: Assistant (docked), Security, or File Details */}
+        {showDockedAssistant ? (
+          <>
+            <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} />
+            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+              <AssistantPanel
+                projectId={projectId}
+                projectName={projectName}
+                expanded={false}
+                onToggleExpand={() => setAssistantExpanded(true)}
+                onClose={() => setAssistantOpen(false)}
+                onRunSecurityScan={canScan ? handleSecurityClick : undefined}
+              />
+            </div>
+          </>
+        ) : !showSecurityPanel ? (
+          <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={clampSecondary} />
+        ) : (
+          <>
+            <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} />
+            <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+              <SecuritySidebar
+                result={securityResult}
+                loading={securityLoading}
+                error={securityError}
+                onRetry={canScan ? runSecurityScan : undefined}
+                onClose={handleSecurityClose}
+              />
+            </div>
+          </>
+        )}
       </div>
+
+      <SearchModal
+        isOpen={searchOpen}
+        onOpenChange={setSearchOpen}
+        repoUrl={repoUrl}
+        workspaceName={projectName}
+        recentPaths={recentSearchPaths}
+        onSelectFile={handleSearchSelect}
+      />
     </div>
   )
 }

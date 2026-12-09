@@ -1,16 +1,144 @@
 // Helpers shared by the editor: language ids, function lookup, GitHub links.
 
+export type FileKind =
+  | "markdown"
+  | "mdx"
+  | "mermaid"
+  | "notebook"
+  | "json"
+  | "jsonl"
+  | "table"
+  | "sqlite"
+  | "archive"
+  | "pdf"
+  | "document"
+  | "webpage"
+  | "svg"
+  | "video"
+  | "audio"
+  | "image"
+  | "code"
+
+export function getFileKind(path: string): FileKind {
+  const lower = path.toLowerCase()
+  if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "archive"
+  const ext = lower.split(".").pop() ?? ""
+  switch (ext) {
+    case "md":
+    case "markdown":
+      return "markdown"
+    case "mdx":
+      return "mdx"
+    case "mmd":
+    case "mermaid":
+      return "mermaid"
+    case "ipynb":
+      return "notebook"
+    case "json":
+    case "jsonc":
+    case "webmanifest":
+      return "json"
+    case "jsonl":
+    case "ndjson":
+      return "jsonl"
+    case "csv":
+    case "tsv":
+    case "psv":
+    case "ssv":
+      return "table"
+    case "db":
+    case "sqlite":
+    case "sqlite3":
+    case "db3":
+      return "sqlite"
+    case "pdf":
+      return "pdf"
+    case "docx":
+    case "xlsx":
+    case "pptx":
+    case "odt":
+    case "rtf":
+      return "document"
+    case "zip":
+    case "tar":
+    case "gz":
+    case "jar":
+    case "whl":
+    case "epub":
+    case "apk":
+      return "archive"
+    case "html":
+    case "htm":
+      return "webpage"
+    case "svg":
+      return "svg"
+    case "mp4":
+    case "webm":
+    case "mov":
+    case "m4v":
+    case "ogv":
+      return "video"
+    case "mp3":
+    case "wav":
+    case "ogg":
+    case "m4a":
+    case "flac":
+    case "aac":
+    case "opus":
+      return "audio"
+    case "png":
+    case "jpg":
+    case "jpeg":
+    case "gif":
+    case "webp":
+    case "avif":
+    case "ico":
+    case "bmp":
+      return "image"
+    default:
+      return "code"
+  }
+}
+
+export function isMediaKind(kind: FileKind): kind is "video" | "audio" | "image" | "pdf" {
+  return kind === "video" || kind === "audio" || kind === "image" || kind === "pdf"
+}
+
+export function isStructuredBinaryKind(kind: FileKind): kind is "sqlite" | "archive" | "document" {
+  return kind === "sqlite" || kind === "archive" || kind === "document"
+}
+
+export function hasPreviewMode(kind: FileKind): boolean {
+  return (
+    kind === "markdown" ||
+    kind === "mdx" ||
+    kind === "mermaid" ||
+    kind === "notebook" ||
+    kind === "json" ||
+    kind === "jsonl" ||
+    kind === "table" ||
+    kind === "webpage" ||
+    kind === "svg"
+  )
+}
+
 export function getLang(path: string): string {
   const ext = path.split(".").pop()?.toLowerCase() ?? ""
   const map: Record<string, string> = {
     ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript",
     py: "python", rs: "rust", go: "go", java: "java", c: "c", cpp: "cpp",
     h: "c", hpp: "cpp", cu: "cpp", cuh: "cpp", ptx: "asm", ll: "llvm",
-    hlsl: "glsl", wgsl: "glsl", css: "css", scss: "css", html: "html", json: "json",
-    md: "markdown", mdx: "mdx", yaml: "yaml", yml: "yaml", toml: "toml", sh: "bash",
+    hlsl: "glsl", wgsl: "glsl", css: "css", scss: "css", html: "html", ipynb: "json", json: "json", jsonl: "json", ndjson: "json",
+    md: "markdown", mdx: "mdx", mmd: "mermaid", mermaid: "mermaid", yaml: "yaml", yml: "yaml", toml: "toml", sh: "bash",
     zsh: "bash", rb: "ruby", php: "php", swift: "swift", kt: "kotlin",
   }
   return map[ext] ?? "text"
+}
+
+export function languageFilenameFor(path: string): string {
+  const leaf = path.split("/").pop() ?? path
+  if (leaf.toLowerCase().endsWith(".ipynb")) return "notebook.json"
+  return leaf
 }
 
 // Find the line number where a function is defined

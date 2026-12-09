@@ -65,17 +65,31 @@ pub struct AgentFile {
     pub at: String,
 }
 
+/// Strip Windows's `\\?\` verbatim prefix (produced by `Path::canonicalize`)
+/// so paths match what Claude Code and Codex write into transcripts.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 pub fn activity(root: &Path) -> AgentActivity {
+    let root = strip_verbatim_prefix(root);
     let mut sessions = Vec::new();
     if let Some(home) = dirs::home_dir() {
-        sessions.extend(claude_sessions(&home.join(".claude").join("projects"), root));
-        sessions.extend(codex_sessions(&home.join(".codex").join("sessions"), root));
+        sessions.extend(claude_sessions(&home.join(".claude").join("projects"), &root));
+        sessions.extend(codex_sessions(&home.join(".codex").join("sessions"), &root));
     }
     sessions.retain(|session: &AgentSession| !session.files.is_empty());
     sessions.sort_by_key(|session| session.idle_seconds);
     AgentActivity {
         sessions,
-        uncommitted: uncommitted_files(root),
+        uncommitted: uncommitted_files(&root),
     }
 }
 
@@ -201,6 +215,10 @@ fn claude_sessions(projects_dir: &Path, root: &Path) -> Vec<AgentSession> {
         }
     }
     let root_text = root.to_string_lossy();
+    // JSON strings escape backslashes on Windows (`C:\\Users\\...`), so match the escaped form.
+    let root_json = serde_json::to_string(root_text.as_ref())
+        .map(|s| s[1..s.len() - 1].to_string())
+        .unwrap_or_else(|_| root_text.into_owned());
 
     transcripts
         .into_iter()
@@ -209,7 +227,7 @@ fn claude_sessions(projects_dir: &Path, root: &Path) -> Vec<AgentSession> {
             let mut touches = Touches::default();
             for line in text.lines() {
                 // Cheap filter before parsing: a tool call on a file in this project
-                if !line.contains("\"tool_use\"") || !line.contains(root_text.as_ref()) {
+                if !line.contains("\"tool_use\"") || !line.contains(&root_json) {
                     continue;
                 }
                 let Ok(record) = serde_json::from_str::<Value>(line) else { continue };

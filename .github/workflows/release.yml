@@ -31,7 +31,11 @@ jobs:
 
           Download the .dmg for macOS (one file for Apple silicon and Intel) or the setup .exe for Windows. The other small files are what the app uses to update itself."
           fi
-          id="$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -1)"
+          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$tag\") | .id] | first // empty")"
+          if [ -z "$id" ]; then
+            echo "::error::Could not find release id for tag $tag"
+            exit 1
+          fi
           echo "release-id=$id" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -143,8 +147,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -n "$APPLE_CERTIFICATE" ]; then
+            apple_cert="$(printf '%s' "$APPLE_CERTIFICATE" | tr -d '\r\n')"
             {
-              echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+              echo "APPLE_CERTIFICATE=$apple_cert"
               echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
               echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
             } >> "$GITHUB_ENV"

@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
-import { useRouter } from "next/navigation"
-import { ChevronLeftIcon, ChevronRightIcon, MoonIcon, SunIcon } from "@/components/ui/icons"
+import { usePathname, useRouter } from "next/navigation"
+import { HomeIcon, MoonIcon, SunIcon } from "@/components/ui/icons"
 import { SidebarProvider, SidebarTrigger } from "@codecity/ui/components/sidebar"
-import { AppIcon } from "@/components/ui/app-icon"
+import { cn } from "@codecity/ui/lib/utils"
+import { Button, ButtonLink } from "@/components/base/buttons/button"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 
@@ -12,7 +13,7 @@ import { useResolvedTheme, useSettings } from "@/lib/settings"
 export const TRAFFIC_LIGHTS_HEIGHT = 38
 
 export const shellIconButton =
-  "flex size-7 shrink-0 items-center justify-center rounded-[6px] text-(--muted) transition-[color,background-color,transform] duration-150 hover:bg-(--bg-raised) hover:text-(--cream) active:translate-y-px aria-pressed:text-(--cream) [&_svg]:size-4"
+  "flex size-7 shrink-0 items-center justify-center rounded-[6px] text-(--muted) transition-[color,background-color,transform] duration-150 hover:bg-(--bg-raised) hover:text-(--cream) active:translate-y-px aria-pressed:text-(--cream) disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-4"
 
 /** True in the desktop app on macOS, where the window buttons overlay the window's top-left corner. */
 export function useReserveTrafficLights() {
@@ -23,18 +24,28 @@ export function useReserveTrafficLights() {
   return reserve
 }
 
-/** Back and forward, for the start of a page card's top bar. */
+/** Home button for the start of a page card's top bar. */
 export function FrameNav({ children }: { children?: ReactNode }) {
+  const pathname = usePathname()
   const router = useRouter()
+  const isHome = pathname === "/dashboard" || pathname === "/"
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       {children}
-      <button type="button" className={shellIconButton} title="Back" aria-label="Back" onClick={() => router.back()}>
-        <AppIcon icon={ChevronLeftIcon} />
-      </button>
-      <button type="button" className={shellIconButton} title="Forward" aria-label="Forward" onClick={() => router.forward()}>
-        <AppIcon icon={ChevronRightIcon} />
-      </button>
+      <ButtonLink
+        href="/dashboard"
+        onClick={(e) => {
+          e.preventDefault()
+          router.push("/dashboard")
+        }}
+        variant="quiet"
+        size="small"
+        iconOnly
+        leadingIcon={HomeIcon}
+        title="Home (My cities)"
+        aria-label="Home"
+        aria-current={isHome ? "page" : undefined}
+              />
     </div>
   )
 }
@@ -59,7 +70,7 @@ export function WindowFrame({ children }: { children: ReactNode }) {
   const reserveLights = useReserveTrafficLights()
   return (
     <SidebarProvider
-      className="min-h-svh bg-(--bg-deep)"
+      className="h-svh overflow-hidden bg-(--bg-deep)"
       style={{ "--sidebar-width-icon": reserveLights ? "76px" : "48px" } as CSSProperties}
     >
       {children}
@@ -68,19 +79,20 @@ export function WindowFrame({ children }: { children: ReactNode }) {
 }
 
 /** Light/dark switch for the top bars (Settings also offers "System"). */
-export function ThemeToggle() {
+export function ThemeToggle({ className, size = "small" }: { className?: string; size?: "small" | "xs" } = {}) {
   const theme = useResolvedTheme()
   const setAppearance = useSettings((s) => s.setAppearance)
   const next = theme === "dark" ? "light" : "dark"
   return (
-    <button
-      type="button"
-      className={shellIconButton}
+    <Button
+      variant="quiet"
+      size={size}
+      iconOnly
+      leadingIcon={theme === "dark" ? SunIcon : MoonIcon}
+      className={className}
       title={`Switch to ${next} mode`}
       aria-label={`Switch to ${next} mode`}
       onClick={() => setAppearance(next)}
-    >
-      <AppIcon icon={theme === "dark" ? SunIcon : MoonIcon} />
-    </button>
+    />
   )
 }

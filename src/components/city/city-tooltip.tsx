@@ -1,6 +1,9 @@
 "use client"
 
 import { useEffect, useState, useMemo, useRef } from "react"
+import { CodeXmlIcon, FileTextIcon, PulseIcon, WaypointsIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
+import { FileIcon } from "./file-icons"
 import type { CitySnapshot } from "@/lib/types/city"
 import { useCityStore } from "./use-city-store"
 import { UNKNOWN_COLOR } from "@/lib/theme"
@@ -48,14 +51,14 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
   const offsetX = mousePos.x > window.innerWidth - 280 ? -240 : 16
   const offsetY = mousePos.y > window.innerHeight - 140 ? -120 : 16
 
-  const cplxClass = file.complexity <= 10 ? "text-(--lime)" : file.complexity <= 25 ? "text-(--sev-med)" : "text-(--sev-high)"
+  const cplxClass = file.complexity <= 10 ? "text-(--sev-ok)" : file.complexity <= 25 ? "text-(--sev-med)" : "text-(--sev-high)"
   const fileName = file.path.split("/").pop() ?? file.path
   const ext = fileName.includes(".") ? fileName.slice(fileName.lastIndexOf(".")) : ""
 
   return (
     <div
       ref={tooltipRef}
-      className="pointer-events-none fixed z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) animate-fade-in"
+      className="pointer-events-none fixed z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) cc-fade-fast"
       style={{
         left: mousePos.x + offsetX,
         top: mousePos.y + offsetY,
@@ -63,7 +66,7 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
     >
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-(--border-pixel) px-3 py-2">
-        <span className="size-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: districtColor }} />
+        <FileIcon name={fileName} className="!size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-(--cream)">
           {fileName}
         </span>
@@ -76,22 +79,26 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
 
       <div className="px-3 py-2.5">
         {/* Path */}
-        <p className="mb-2.5 truncate text-[12px] text-(--muted)">{file.path}</p>
+        <p className="mb-2.5 flex items-center gap-1.5 truncate text-[12px] text-(--muted)">
+          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: districtColor }} />
+          <span className="truncate">{file.path}</span>
+        </p>
 
         {/* Stats grid */}
         <div className="grid grid-cols-4 gap-1">
           {[
-            { v: file.lines, l: "Lines", c: "text-(--cream)" },
-            { v: file.functions.length, l: "Fns", c: "text-(--lime)" },
-            { v: file.complexity, l: "Cplx", c: cplxClass },
-            { v: file.imports.length, l: "Deps", c: "text-(--sev-low)" },
+            { v: file.lines, l: "Lines", c: "text-(--cream)", icon: FileTextIcon },
+            { v: file.functions.length, l: "Fns", c: "text-(--cream)", icon: CodeXmlIcon },
+            { v: file.complexity, l: "Cplx", c: cplxClass, icon: PulseIcon },
+            { v: file.imports.length, l: "Deps", c: "text-(--sev-low)", icon: WaypointsIcon },
           ].map((s, i) => (
             <div key={i} className="rounded-[8px] bg-(--bg-raised) px-1 py-1.5 text-center">
               <div className={`text-[13px] font-semibold tabular-nums leading-none ${s.c}`}>
                 {s.v.toLocaleString()}
               </div>
-              <div className="mt-1 text-[10px] text-(--muted)">
-                {s.l}
+              <div className="mt-1 flex items-center justify-center gap-0.5 text-[10px] text-(--muted)">
+                <AppIcon icon={s.icon} className="size-2.5 shrink-0 opacity-75" />
+                <span>{s.l}</span>
               </div>
             </div>
           ))}
@@ -101,18 +108,18 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
         {(file.isReactComponent || file.hasUnusedExports || file.types.length > 0) && (
           <div className="mt-2.5 flex gap-1 border-t border-(--border-pixel) pt-2.5">
             {file.isReactComponent && (
-              <span className="bg-[color-mix(in_srgb,var(--sev-low)_14%,transparent)] px-2 py-0.5 text-[11px] text-(--sev-low) rounded-full">
-                REACT
+              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-low)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-low)">
+                React
               </span>
             )}
             {file.hasUnusedExports && (
-              <span className="bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11px] text-(--sev-high) rounded-full">
-                UNUSED
+              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-high)">
+                Unused
               </span>
             )}
             {file.types.length > 0 && (
-              <span className="bg-[color-mix(in_srgb,var(--sev-med)_14%,transparent)] px-2 py-0.5 text-[11px] text-(--sev-med) rounded-full">
-                {file.types.length} TYPES
+              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-med)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-med)">
+                {file.types.length} types
               </span>
             )}
           </div>

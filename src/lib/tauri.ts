@@ -391,3 +391,362 @@ export async function getSecurityScan(projectId: string): Promise<SecurityScanRe
   )
 }
 
+export async function findProjectIcon(repoUrl: string): Promise<string | null> {
+  return rpc<string | null>("files.findProjectIcon", { repoUrl }).catch(
+    emptyWhenBackendUnavailable(null)
+  )
+}
+
+export interface BrowseEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+  isRepo: boolean
+  isHidden: boolean
+}
+
+export interface BrowseShortcut {
+  label: string
+  path: string
+}
+
+export interface BrowseDirResult {
+  path: string
+  home: string
+  parent: string | null
+  shortcuts: BrowseShortcut[]
+  entries: BrowseEntry[]
+}
+
+export interface FolderEstimate {
+  path: string
+  fileCount: number
+  totalBytes: number
+  capped: boolean
+  isLarge: boolean
+  reason: string | null
+}
+
+export async function browseLocalDir(path?: string): Promise<BrowseDirResult | null> {
+  return rpc<BrowseDirResult>("files.browseDir", { path: path ?? null }).catch(
+    emptyWhenBackendUnavailable(null)
+  )
+}
+
+export async function estimateFolderSize(path: string): Promise<FolderEstimate> {
+  return rpc<FolderEstimate>("files.estimateFolder", { path })
+}
+
+export async function openLocalFileInViewer(path: string): Promise<string | null> {
+  return rpc<string | null>("files.openLocalFile", { path })
+}
+
+export interface SqliteTableInfo {
+  name: string
+  kind: string
+  rowCount: number
+  sql: string | null
+}
+
+export interface SqliteInspectResult {
+  fileSize: number
+  tables: SqliteTableInfo[]
+  activeTable: string | null
+  columns: string[]
+  rows: unknown[][]
+  totalRows: number
+}
+
+export async function inspectSqliteFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+  table?: string
+  limit?: number
+  offset?: number
+}): Promise<SqliteInspectResult> {
+  return rpc<SqliteInspectResult>("files.inspectSqlite", params)
+}
+
+export interface ArchiveEntryInfo {
+  name: string
+  isDir: boolean
+  size: number
+  compressedSize: number
+}
+
+export interface ArchiveInspectResult {
+  format: string
+  fileSize: number
+  totalEntries: number
+  totalUncompressed: number
+  totalCompressed: number
+  truncated: boolean
+  entries: ArchiveEntryInfo[]
+  textPreview: string | null
+}
+
+export async function inspectArchiveFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<ArchiveInspectResult> {
+  return rpc<ArchiveInspectResult>("files.inspectArchive", params)
+}
+
+export interface ArchiveEntryContent {
+  name: string
+  size: number
+  mime: string
+  isBinary: boolean
+  text: string | null
+  absolutePath: string | null
+}
+
+export async function readArchiveEntry(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+  entryName: string
+}): Promise<ArchiveEntryContent> {
+  return rpc<ArchiveEntryContent>("files.readArchiveEntry", params)
+}
+
+export interface DocBlock {
+  kind: "heading" | "paragraph" | "list_item" | "table" | "slide"
+  level?: number
+  text?: string
+  rows?: string[][]
+}
+
+export interface DocSheet {
+  name: string
+  rows: string[][]
+  truncated: boolean
+}
+
+export interface DocumentInspectResult {
+  format: string
+  fileSize: number
+  blocks: DocBlock[]
+  sheets: DocSheet[]
+  plainText: string
+}
+
+export async function inspectDocumentFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<DocumentInspectResult> {
+  return rpc<DocumentInspectResult>("files.inspectDocument", params)
+}
+
+export async function readBinaryFileBase64(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<string> {
+  return rpc<string>("files.readBinaryBase64", params)
+}
+
+export type WorkspaceSearchMode = "all" | "files" | "content"
+
+export interface FileSearchHit {
+  path: string
+  name: string
+  dir: string
+  score: number
+}
+
+export interface ContentSearchHit {
+  path: string
+  name: string
+  dir: string
+  line: number
+  column: number
+  before: string
+  matched: string
+  after: string
+}
+
+export interface WorkspaceSearchResult {
+  files: FileSearchHit[]
+  content: ContentSearchHit[]
+  scannedFiles: number
+  truncated: boolean
+  elapsedMs: number
+}
+
+export async function searchWorkspace(params: {
+  repoUrl?: string
+  rootPath?: string
+  query: string
+  mode?: WorkspaceSearchMode
+  maxFiles?: number
+  maxContent?: number
+  caseSensitive?: boolean
+}): Promise<WorkspaceSearchResult> {
+  return rpc<WorkspaceSearchResult>("files.search", params)
+}
+
+export interface ProjectStatusResult {
+  exists: boolean
+  isLocal: boolean
+  resolvedPath: string | null
+  stale: boolean
+  reason: string | null
+  changedFiles: number
+  dirtyCount: number
+  headCommit: string | null
+  analyzedAt: string
+}
+
+export async function checkProjectStatus(projectId: string): Promise<ProjectStatusResult | null> {
+  return rpc<ProjectStatusResult>("projects.checkStatus", { projectId }).catch(
+    emptyWhenBackendUnavailable<ProjectStatusResult | null>(null)
+  )
+}
+
+export async function updateProjectPath(
+  projectId: string,
+  repoUrl: string,
+): Promise<ProjectRecord> {
+  return rpc<ProjectRecord>("projects.updatePath", { projectId, repoUrl })
+}
+
+export async function pickFolderDialog(): Promise<string | null> {
+  return rpc<string | null>("files.pickFolderDialog").catch(
+    emptyWhenBackendUnavailable<string | null>(null)
+  )
+}
+
+// ── OpenUI Assistant (Gateway proxy + SQLite threads) ──
+
+export interface OpenUiModelOption {
+  id: string
+  label: string
+  provider: string
+}
+
+export interface OpenUiStatus {
+  configured: boolean
+  provider: "demo" | "direct" | "gateway"
+  baseUrl: string
+  model: string
+  hasGatewayKey: boolean
+  hasDirectKey: boolean
+  keySource: "keychain" | "env" | "none"
+  defaultModel: string
+  models: OpenUiModelOption[]
+}
+
+export interface OpenUiThreadRecord {
+  id: string
+  projectId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+export async function getOpenUiStatus(): Promise<OpenUiStatus> {
+  return rpc<OpenUiStatus>("openui.status").catch(
+    emptyWhenBackendUnavailable<OpenUiStatus>({
+      configured: false,
+      provider: "direct",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      model: "qwen2.5-coder",
+      hasGatewayKey: false,
+      hasDirectKey: false,
+      keySource: "none",
+      defaultModel: "openai/gpt-5",
+      models: [
+        { id: "openai/gpt-5", label: "GPT-5", provider: "OpenAI" },
+        { id: "anthropic/claude-sonnet-4-5", label: "Claude Sonnet 4.5", provider: "Anthropic" },
+      ],
+    })
+  )
+}
+
+export async function setOpenUiConfig(params: {
+  provider: "demo" | "direct" | "gateway"
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+}): Promise<{ ok: boolean }> {
+  return rpc<{ ok: boolean }>("openui.setConfig", params)
+}
+
+export async function discoverOpenUiModels(
+  baseUrl: string,
+  apiKey?: string
+): Promise<{ models: string[] }> {
+  return rpc<{ models: string[] }>("openui.discoverModels", { baseUrl, apiKey })
+}
+
+export async function setOpenUiApiKey(apiKey: string): Promise<{ configured: boolean; keySource: string }> {
+  return rpc<{ configured: boolean; keySource: string }>("openui.setKey", { apiKey })
+}
+
+export async function clearOpenUiApiKey(): Promise<{ configured: boolean; keySource: string }> {
+  return rpc<{ configured: boolean; keySource: string }>("openui.clearKey")
+}
+
+export async function listOpenUiThreads(projectId: string): Promise<OpenUiThreadRecord[]> {
+  return rpc<OpenUiThreadRecord[]>("openui.threads.list", { projectId }).catch(
+    emptyWhenBackendUnavailable([])
+  )
+}
+
+export async function createOpenUiThread(projectId: string, title: string): Promise<OpenUiThreadRecord> {
+  return rpc<OpenUiThreadRecord>("openui.threads.create", { projectId, title })
+}
+
+export async function updateOpenUiThread(threadId: string, title: string): Promise<OpenUiThreadRecord> {
+  return rpc<OpenUiThreadRecord>("openui.threads.update", { threadId, title })
+}
+
+export async function deleteOpenUiThread(threadId: string): Promise<void> {
+  await rpc<null>("openui.threads.delete", { threadId })
+}
+
+export async function getOpenUiMessages(threadId: string): Promise<unknown[]> {
+  return rpc<unknown[]>("openui.threads.messages", { threadId }).catch(
+    emptyWhenBackendUnavailable([])
+  )
+}
+
+export async function startOpenUiChat(params: {
+  requestId: string
+  projectId: string
+  threadId: string
+  model: string
+  userMessage: unknown
+}): Promise<{ started: boolean }> {
+  return rpc<{ started: boolean }>("openui.chat", params)
+}
+
+export async function cancelOpenUiChat(requestId: string): Promise<{ cancelled: boolean }> {
+  return rpc<{ cancelled: boolean }>("openui.cancel", { requestId }).catch(
+    emptyWhenBackendUnavailable({ cancelled: false })
+  )
+}
+
+
+export interface OpenUiTraceEvent {
+  seq: number
+  tsMs: number
+  requestId: string
+  kind: "turn_start" | "round" | "tool" | "turn_end" | "error"
+  name: string
+  durMs: number | null
+  detail: Record<string, unknown>
+}
+
+export async function getOpenUiTrace(): Promise<OpenUiTraceEvent[]> {
+  return rpc<OpenUiTraceEvent[]>("openui.trace", {}).catch(emptyWhenBackendUnavailable([] as OpenUiTraceEvent[]))
+}
+
+export async function clearOpenUiTrace(): Promise<void> {
+  await rpc("openui.trace.clear", {}).catch(emptyWhenBackendUnavailable(undefined))
+}

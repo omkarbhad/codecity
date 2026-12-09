@@ -1,9 +1,13 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { TriangleAlertIcon, ChevronDownIcon, ChevronRightIcon, XIcon, CopyIcon, LoaderCircleIcon, ShieldCheckIcon, CheckIcon, RefreshCwIcon } from "@/components/ui/icons"
+import { TriangleAlertIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, ShieldCheckIcon, CheckIcon, RefreshCwIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { cn } from "@codecity/ui/lib/utils"
+import { Chip, type ChipColor } from "@/components/base/badges/chip"
+import { Button } from "@/components/base/buttons/button"
+import { CloseButton } from "@/components/base/buttons/close-button"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { cx } from "@/utils/cx"
 import type { SecurityScanResult, SecurityFinding, Severity } from "@/lib/tauri"
 
 interface SecuritySidebarProps {
@@ -18,10 +22,10 @@ interface SecuritySidebarProps {
 // ERROR → HIGH (pink) · WARNING → MED (orange) · INFO → LOW (cyan)
 const SEV_ORDER: Record<Severity, number> = { ERROR: 0, WARNING: 1, INFO: 2 }
 const SEV_LABEL: Record<Severity, string> = { ERROR: "HIGH", WARNING: "MED", INFO: "LOW" }
-const SEV_BG: Record<Severity, string> = {
-  ERROR: "bg-(--sev-high)",
-  WARNING: "bg-(--sev-med)",
-  INFO: "bg-(--sev-low)",
+const SEV_CHIP_COLOR: Record<Severity, ChipColor> = {
+  ERROR: "rose",
+  WARNING: "orange",
+  INFO: "cyan",
 }
 
 function shortRule(ruleId: string): string {
@@ -50,14 +54,13 @@ function FindingRow({ finding }: { finding: SecurityFinding }) {
         aria-expanded={expanded}
         className="flex w-full items-stretch gap-3 px-3 py-3 text-left transition-colors hover:bg-(--bg-raised)/40"
       >
-        <span
-          className={cn(
-            "flex h-9 w-12 shrink-0 items-center justify-center text-[11px] font-semibold text-primary-foreground",
-            SEV_BG[finding.severity]
-          )}
+        <Chip
+          variant="caption"
+          color={SEV_CHIP_COLOR[finding.severity]}
+          className="mt-0.5 h-5 w-11 shrink-0 justify-center py-0 font-mono text-[10px] font-semibold"
         >
           {SEV_LABEL[finding.severity]}
-        </span>
+        </Chip>
 
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
@@ -73,7 +76,7 @@ function FindingRow({ finding }: { finding: SecurityFinding }) {
               {expanded && finding.end_line !== finding.start_line && `–${finding.end_line}`}
             </span>
             <span className="shrink-0 text-(--dim)">//</span>
-            <span className={cn("text-(--cream-dark)", expanded ? "" : "truncate")}>
+            <span className={cx("text-(--cream-dark)", expanded ? "" : "truncate")}>
               {finding.message}
             </span>
           </div>
@@ -91,15 +94,15 @@ function FindingRow({ finding }: { finding: SecurityFinding }) {
             <span className="min-w-0 truncate text-[11px] text-(--muted)" title={finding.rule_id}>
               rule: {finding.rule_id}
             </span>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
+              leadingIcon={copied ? CheckIcon : CopyIcon}
               onClick={handleCopy}
               aria-label="Copy finding"
-              className="flex shrink-0 items-center gap-1 px-1.5 py-0.5 text-[11px] text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
             >
-              <AppIcon icon={copied ? CheckIcon : CopyIcon} className={cn("size-3.5", copied && "text-(--lime)")} />
               {copied ? "Copied" : "Copy"}
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -122,14 +125,14 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
   const isCancelled = scan?.status === "CANCELLED"
   const totalFindings = findings.length
 
-  const statusLabel = isRunning ? "LIVE" : isFailed ? "FAIL" : isCancelled ? "STOP" : scan?.status === "COMPLETED" ? "DONE" : "IDLE"
+  const statusLabel = isRunning ? "Scanning" : isFailed ? "Failed" : isCancelled ? "Stopped" : scan?.status === "COMPLETED" ? "Done" : "Idle"
   const statusDotClass = isRunning
-    ? "bg-(--lime) animate-pulse"
+    ? "bg-(--sev-ok)"
     : isFailed
       ? "bg-(--sev-high)"
       : isCancelled
         ? "bg-(--muted)"
-        : "bg-(--lime)"
+        : "bg-(--sev-ok)"
 
   function handleCopyAll() {
     if (findings.length === 0) return
@@ -149,40 +152,41 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
   return (
     <div className="flex h-full flex-col overflow-hidden bg-transparent">
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center border-b border-(--border-pixel) bg-(--bg) px-3">
+      <div className="flex h-10 shrink-0 items-center border-b border-(--border-pixel) bg-(--bg) px-3">
         <div className="flex w-full items-center gap-3">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[12px] font-semibold text-(--cream)">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[12.5px] font-semibold text-(--cream)">
             <AppIcon icon={ShieldCheckIcon} className="size-3.5 shrink-0 text-primary" />
             Security scan
-            <span className="rounded-full bg-(--bg-raised) px-1.5 py-px text-[10.5px] font-medium text-(--cream-dark)" title="Still being worked on: findings can be incomplete">Beta</span>
+            <Chip variant="caption" color="neutral" className="py-0 text-[10.5px]" title="Still being worked on: findings can be incomplete">
+              Beta
+            </Chip>
           </span>
 
           {/* Status + actions */}
           <div className="flex shrink-0 items-center gap-2">
-            {isRunning && <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin text-primary" />}
-            <span className="flex items-center gap-1.5 text-[11px] text-(--cream-dark)">
-              <span className={cn("size-1.5", statusDotClass)} />
+            {isRunning && <SpinnerGlyph size="xs" />}
+            <span className="flex items-center gap-1.5 text-[11.5px] text-(--cream-dark)">
+              <span className={cx("size-1.5 rounded-full", statusDotClass)} />
               {statusLabel}
             </span>
             {totalFindings > 0 && (
-              <button
+              <Button
+                variant="secondary"
+                size="xs"
+                leadingIcon={copied ? CheckIcon : CopyIcon}
                 onClick={handleCopyAll}
                 aria-label="Copy all findings"
                 title="Copy all findings"
-                className="flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
               >
-                <AppIcon icon={copied ? CheckIcon : CopyIcon} className={cn("size-3.5", copied && "text-(--lime)")} />
                 {copied ? "Copied" : "Copy all"}
-              </button>
+              </Button>
             )}
-            <button
+            <CloseButton
+              size="sm"
               onClick={onClose}
               aria-label="Close security panel"
               title="Close"
-              className="flex size-6 items-center justify-center border border-transparent text-(--muted) transition-colors hover:border-(--border-pixel) hover:bg-(--bg-raised) hover:text-(--cream)"
-            >
-              <AppIcon icon={XIcon} className="size-3.5" />
-            </button>
+            />
           </div>
         </div>
       </div>
@@ -191,9 +195,9 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
       <div className="flex-1 overflow-y-auto overscroll-contain scroll-thin">
         {isRunning && !result && (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <AppIcon icon={LoaderCircleIcon} className="size-5 animate-spin text-primary" />
-            <p className="text-[12px] text-(--cream-dark)">Scanning…</p>
-            <p className="text-[11px] text-(--muted)">{`> opengrep --lang auto --json`}</p>
+            <SpinnerGlyph size="md" />
+            <p className="text-[12.5px] font-medium text-(--cream)">Scanning repository…</p>
+            <p className="text-[11.5px] text-(--muted)">Running static analysis with opengrep</p>
           </div>
         )}
 
@@ -203,14 +207,15 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
             <div className="min-w-0">
               <p className="break-words text-[12px] text-(--sev-high)">{error}</p>
               {onRetry && (
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  leadingIcon={RefreshCwIcon}
                   onClick={onRetry}
-                  className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-full border border-(--sev-high) px-3 text-[12px] font-medium text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] focus-visible:outline-2 focus-visible:outline-(--sev-high)"
+                  className="mt-2"
                 >
-                  <AppIcon icon={RefreshCwIcon} className="size-3" />
                   Scan again
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -222,14 +227,15 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
             <div className="min-w-0">
               <p className="break-words text-[12px] text-(--sev-high)">{scan.error}</p>
               {onRetry && (
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  leadingIcon={RefreshCwIcon}
                   onClick={onRetry}
-                  className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-full border border-(--sev-high) px-3 text-[12px] font-medium text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] focus-visible:outline-2 focus-visible:outline-(--sev-high)"
+                  className="mt-2"
                 >
-                  <AppIcon icon={RefreshCwIcon} className="size-3" />
                   Scan again
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -237,11 +243,11 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
 
         {scan?.status === "COMPLETED" && totalFindings === 0 && (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <div className="flex size-12 items-center justify-center border border-(--bg) bg-(--lime) text-primary-foreground rounded-md">
+            <div className="flex size-12 items-center justify-center rounded-[12px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,transparent)] bg-[color-mix(in_srgb,var(--sev-ok)_14%,transparent)] text-(--sev-ok)">
               <AppIcon icon={CheckIcon} className="size-6" />
             </div>
-            <p className="text-[12px] font-semibold text-(--lime)">No issues</p>
-            <p className="text-[11px] text-(--muted)">Scan complete, nothing found</p>
+            <p className="text-[13px] font-semibold text-(--sev-ok)">No issues found</p>
+            <p className="text-[11.5px] text-(--muted)">Scan complete, nothing found</p>
           </div>
         )}
 
